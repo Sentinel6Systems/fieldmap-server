@@ -361,14 +361,21 @@ if [ "$NGINX_DIR" != /etc/nginx/conf.d ] && nginx -T 2>/dev/null | grep -qE '^[[
     if cmp -s pi/nginx/route-cache-http.conf "$CACHE_CONF"; then
         ROUTE_CACHE=yes
     else
+        # The one there now is kept aside, and back if nginx refuses the new one.
+        OLD_CACHE_CONF=""
+        if [ -f "$CACHE_CONF" ]; then OLD_CACHE_CONF="$(mktemp)"; cp -p "$CACHE_CONF" "$OLD_CACHE_CONF"; fi
         install -m 644 pi/nginx/route-cache-http.conf "$CACHE_CONF"
         if nginx -t >/dev/null 2>&1; then
             ROUTE_CACHE=yes
             changed "$CACHE_CONF"
+        elif [ -n "$OLD_CACHE_CONF" ] && cp -p "$OLD_CACHE_CONF" "$CACHE_CONF" && nginx -t >/dev/null 2>&1; then
+            ROUTE_CACHE=yes
+            echo "nginx refused the new route cache in $CACHE_CONF; the one there before is kept."
         else
             rm -f "$CACHE_CONF"
             echo "nginx refused the route cache in $CACHE_CONF; routes are not kept."
         fi
+        [ -z "$OLD_CACHE_CONF" ] || rm -f "$OLD_CACHE_CONF"
     fi
 fi
 SNIPPETS="$(mktemp -d)"

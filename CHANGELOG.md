@@ -2,6 +2,10 @@
 
 ## Since v1.0.0
 
+- **Route service checks.** A request with a second lonlats is refused (the waypoint check read the first, BRouter
+  took the last). The "no way" answer carries X-Route-No-Way, so the app keeps only that one as no way and asks
+  again after any other error. install-nginx.sh keeps the route cache file it had when nginx refuses a new one.
+
 - **Walking: Use Any Road or Trail.** A new Walking option: the shortest way on any road, track or trail open on
   foot, busy roads too (BRouter's shortest_way). Trail Difficulty, Avoid Steps and Avoid Wet Ground do not apply
   with it. The web server lets profile:shortest_way=1 through; the app has the same option (mesh bit 256).

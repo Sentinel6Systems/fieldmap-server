@@ -145,16 +145,30 @@ class RouteService(unittest.TestCase):
         for path in ("web/nginx.conf", "pi/nginx/routing-nginx.conf"):
             text, block = self.block(path)
             self.assertIn("limit_except GET { deny all; }", block)
-            self.assertIn('"^(car-vario|hiking-mountain)$"', block)
-            # BRouter gets a request it builds from the two checked values only: never the
-            # caller's path (its profile upload) or other arguments.
-            self.assertRegex(block, r"/brouter\?lonlats=\$arg_lonlats&profile=\$arg_profile&alternativeidx=0&format=geojson;")
-            self.assertNotIn("$args", block)
+            self.assertIn('"^(car-vario|hiking-mountain|trekking)$"', block)
+            # BRouter gets the arguments only once each is one of the known settings (never the
+            # caller's path, its profile upload): the Route Options, Way and avoid areas.
+            self.assertRegex(block, r"/brouter\?\$args&format=geojson;")
             self.assertNotIn("$request_uri", block)
             self.assertEqual(1, text.count("/brouter"), path)
+            allowed = re.compile(re.search(r'\$args !~ "(.*?)"\) \{ return 400; \}', block).group(1))
+            good = ["lonlats=1,2%7C3,4&profile=car-vario&v=2026&format=geojson",
+                    "lonlats=1,2%7C3,4&profile=hiking-mountain&profile:shortest_way=1&profile:SAC_scale_limit=5&alternativeidx=2&v=0&format=geojson",
+                    "lonlats=1,2%7C3,4&profile=trekking&nogos=1.5,2.5,100%7C3,4,5&polygons=1,2,3,4,5,6&polylines=1,2,3,4&v=1&format=geojson"]
+            evil = ["lonlats=1,2%7C3,4&profile=car-vario&profile:avoid_motorways=2",
+                    "lonlats=1,2%7C3,4&profile=car-vario&profile:turnInstructionMode=1",
+                    "lonlats=1,2%7C3,4&profile=car-vario&nogos=1,2,3x", "lonlats=1,2%7C3,4&profile=x"]
+            for q in good:
+                self.assertRegex(q, allowed)
+            for q in evil:
+                self.assertNotRegex(q, allowed)
+            # A second lonlats would pass the first's check and reach BRouter (which takes the last).
+            twice = re.search(r'if \(\$args ~ "(.*?)"\) \{ return 400; \}', block).group(1)
+            self.assertRegex("lonlats=1,2%7C3,4&profile=car-vario&lonlats=" + "|".join(["1,2"] * 500), twice)
+            self.assertNotRegex(good[1], twice)
             # No way found (BRouter's own 400 or 500): a plain 404; no service: 503.
             self.assertIn("error_page 400 404 500 = @no_way;", block)
-            self.assertIn("location @no_way { return 404; }", text)
+            self.assertIn("location @no_way { add_header X-Route-No-Way 1 always; return 404; }", text)
             self.assertIn("location @no_router { return 503; }", text)
             pattern = re.search(r'\$arg_lonlats !~ "(.*?)"\)', block).group(1)
             ok = ["-149.1568,61.1648|-149.0,61.0", "7.0,45.0%7C7.1,45.1", "|".join(["1.5,2.5"] * 30)]
