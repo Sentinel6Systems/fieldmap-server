@@ -323,8 +323,9 @@ class RemoteServerTest(unittest.TestCase):
         for prefix in ("/maps/", "/"):
             conf = self.rs.gateway_conf(prefix, "http://127.0.0.1:8080/", "8443", True)
             blocks = re.findall(r"    location ([^\n]*routing[^\n]*) \{\n(.*?)\n    \}\n", conf, re.S)
-            self.assertEqual(["= /routing/index.json", r'~ "^/routing/[EW][0-9]{1,3}_[NS][0-9]{1,2}\.rd5$"'],
+            self.assertEqual(["= /routing/index.json", r'~ "^/routing/[EW][0-9]{1,3}_[NS][0-9]{1,2}\.rd5$"', "= /routing/route"],
                              [match for match, _ in blocks])
+            blocks = blocks[:2]
             for _match, block in blocks:
                 self.assertIn("if ($request_method !~ ^(GET|HEAD)$) { return 405; }", block)
                 self.assertIn("auth_request /_device;", block, "only paired devices")
@@ -344,6 +345,72 @@ class RemoteServerTest(unittest.TestCase):
             text = open(os.path.join(HERE, "..", compose)).read()
             remote = re.search(r"\n  remote:\n(.*?)\n\n", text, re.S).group(1)
             self.assertRegex(remote, r"- (\./data|\$\{FIELDMAP_DATA:-\./data\})/routing:/usr/share/nginx/routing:ro", compose)
+
+    def route_blocks(self, conf):
+        outer = re.search(r"    location = /routing/route \{\n(.*?)\n    \}\n", conf, re.S).group(1)
+        inner = re.search(r"    location @route \{\n(.*?)\n    \}\n", conf, re.S).group(1)
+        return outer, inner
+
+    def test_the_gateway_passes_routes_on_for_paired_devices_with_the_web_servers_checks(self):
+        for prefix, router in (("/maps/", "http://127.0.0.1:17777"), ("/", "http://fieldmap-brouter:17777")):
+            conf = self.rs.gateway_conf(prefix, "http://127.0.0.1:8080/", "8443", True, router)
+            outer, inner = self.route_blocks(conf)
+            self.assertIn("limit_except GET { deny all; }", outer)
+            self.assertIn("auth_request /_device;", outer, "only paired devices")
+            self.assertIn("try_files /no-such-file @route;", outer)
+            # A failed device check (500) is not "no way": the route's error pages are elsewhere.
+            self.assertNotIn("error_page", outer)
+            self.assertNotIn("auth_request", inner)
+            self.assertEqual(1, conf.count("/brouter?"))
+            self.assertRegex(inner, r"proxy_pass (http://127\.0\.0\.1:17777|\$brouter)/brouter\?\$args&format=geojson;")
+            self.assertNotIn("$request_uri", inner)
+            self.assertIn("error_page 400 404 500 = @no_way;", inner)
+            self.assertIn("error_page 502 504 = @no_router;", inner)
+            self.assertIn("location @no_way { add_header X-Route-No-Way 1 always; return 404; }", conf)
+            self.assertIn("location @no_router { return 503; }", conf)
+            self.assertNotIn("proxy_cache", conf, "no route cache in the gateway")
+            self.assertIn("location /routing/ { return 404; }", conf)
+            # The checks, word for word as on the box's web server (both kinds).
+            checks = [l.strip() for l in inner.splitlines() if l.strip().startswith(("if ", "# "))]
+            self.assertEqual(6, len(checks))
+            for web in ("web/nginx.conf", os.path.join("pi", "nginx", "routing-nginx.conf")):
+                text = open(os.path.join(HERE, "..", web)).read()
+                block = re.search(r"location = /routing/route \{\n(.*?)\n\s*\}\n", text, re.S).group(1)
+                self.assertEqual(checks, [l.strip() for l in block.splitlines() if l.strip().startswith(("if ", "# Route Options", "# One lonlats"))], web)
+            allowed = re.compile(re.search(r'\$args !~ "(.*?)"\) \{ return 400; \}', inner).group(1))
+            good = ["lonlats=1,2%7C3,4&profile=car-vario&v=2026&format=geojson",
+                    "lonlats=1,2%7C3,4&profile=hiking-mountain&profile:shortest_way=1&profile:SAC_scale_limit=5&alternativeidx=2&v=0&format=geojson",
+                    "lonlats=1,2%7C3,4&profile=trekking&nogos=1.5,2.5,100%7C3,4,5&polygons=1,2,3,4,5,6&polylines=1,2,3,4&v=1&format=geojson"]
+            evil = ["lonlats=1,2%7C3,4&profile=car-vario&profile:avoid_motorways=2",
+                    "lonlats=1,2%7C3,4&profile=car-vario&profile:turnInstructionMode=1",
+                    "lonlats=1,2%7C3,4&profile=car-vario&nogos=1,2,3x", "lonlats=1,2%7C3,4&profile=x"]
+            for q in good:
+                self.assertRegex(q, allowed)
+            for q in evil:
+                self.assertNotRegex(q, allowed)
+            # A second lonlats would pass the first's check and reach BRouter (which takes the last).
+            twice = re.search(r'if \(\$args ~ "(.*?)"\) \{ return 400; \}', inner).group(1)
+            self.assertRegex("lonlats=1,2%7C3,4&profile=car-vario&lonlats=" + "|".join(["1,2"] * 500), twice)
+            self.assertNotRegex(good[1], twice)
+            pattern = re.search(r'\$arg_lonlats !~ "(.*?)"\)', inner).group(1)
+            for ok in ["-149.1568,61.1648|-149.0,61.0", "7.0,45.0%7C7.1,45.1", "|".join(["1.5,2.5"] * 30)]:
+                self.assertRegex(ok, pattern)
+            for bad in ["-149.1,61.1", "|".join(["1.5,2.5"] * 31), "1,2|3,4&profile=x", "1,2|../x", "1,2;3,4", "1,2|3,4|", ""]:
+                self.assertNotRegex(bad, pattern)
+        # The route service by its container's name is looked up at each request, so the gateway
+        # starts without it; on the host's own network it is on localhost.
+        named = self.route_blocks(self.rs.gateway_conf("/", "http://tileserver:8080/", "8443", False, "http://fieldmap-brouter:17777"))[1]
+        self.assertIn("resolver 127.0.0.11 valid=30s ipv6=off;", named)
+        self.assertIn("set $brouter http://fieldmap-brouter:17777;", named)
+        local = self.route_blocks(self.rs.gateway_conf("/maps/", "http://127.0.0.1:8080/", "8443", True, "http://127.0.0.1:17777"))[1]
+        self.assertNotIn("resolver", local)
+        for bad in ("127.0.0.1:17777", "http://127.0.0.1:17777/", "http://x:1;", "https://127.0.0.1:17777"):
+            with self.assertRaises(ValueError):
+                self.rs.gateway_conf("/", "http://tileserver:8080/", "8443", False, bad)
+        # scripts/remote.sh gives each kind of box its route service.
+        script = open(os.path.join(HERE, "..", "scripts", "remote.sh")).read()
+        self.assertEqual(2, script.count("--ipv6 --router http://127.0.0.1:17777)"))
+        self.assertEqual(1, script.count("--listen 8443 --router http://fieldmap-brouter:17777)"))
 
     def test_devices_on_the_local_network_can_download_the_app(self):
         self.assertIsNone(self.get("/info").body["app"])

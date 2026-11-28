@@ -100,12 +100,12 @@ RELAY="$(setting REMOTE_RELAY "")"
 # machine's network.
 if [ -f docker-compose.pi.yml ]; then
     PI=yes; COMPOSE=(docker compose -f docker-compose.pi.yml)
-    INIT=(--prefix /maps/ --upstream http://127.0.0.1:8080/ --listen "$REMOTE_PORT" --ipv6)
+    INIT=(--prefix /maps/ --upstream http://127.0.0.1:8080/ --listen "$REMOTE_PORT" --ipv6 --router http://127.0.0.1:17777)
     LOCAL="http://127.0.0.1/mapremote/info"
     LOCAL_SHARE="http://127.0.0.1/mapshare/info"
 else
     PI=no; COMPOSE=(docker compose)
-    INIT=(--prefix / --upstream http://tileserver:8080/ --listen 8443)
+    INIT=(--prefix / --upstream http://tileserver:8080/ --listen 8443 --router http://fieldmap-brouter:17777)
     LOCAL="http://127.0.0.1:$(setting WEB_PORT 80)/mapremote/info"
     LOCAL_SHARE="http://127.0.0.1:$(setting WEB_PORT 80)/mapshare/info"
 fi
@@ -224,7 +224,7 @@ for _ in range(200):
     fi
     export REMOTE_PUBLISH="$REMOTE_PORT"
     [ "$RELAY" = tailscale ] && [ "$(setting REMOTE_DIRECT on)" = off ] && REMOTE_PUBLISH="127.0.0.1:$REMOTE_PORT"
-    if [ "$PI" = yes ]; then INIT=(--prefix /maps/ --upstream http://127.0.0.1:8080/ --listen "$REMOTE_PORT" --ipv6); fi
+    if [ "$PI" = yes ]; then INIT=(--prefix /maps/ --upstream http://127.0.0.1:8080/ --listen "$REMOTE_PORT" --ipv6 --router http://127.0.0.1:17777); fi
 
     echo "== Certificates and the gateway's configuration"
     gateway_before="$(sum_of "$DATA/remote/gateway")"

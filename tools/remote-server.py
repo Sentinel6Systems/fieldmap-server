@@ -21,8 +21,8 @@ How it works:
   * From outside, the app connects to the gateway (an nginx that demands such a
     certificate, see gateway_conf()), which asks this service for every request whether the
     certificate is still on the list (`GET /check`). Removing a phone locks it out at once.
-    Behind that check the gateway serves the maps and the app's routing data
-    (routing_locations()), and passes the few addresses of live sharing on to its own
+    Behind that check the gateway serves the maps, the app's routing data and the route
+    service (routing_locations()), and passes the few addresses of live sharing on to its own
     service (tools/share-server.py, see share_locations()).
   * Reaching the gateway: every few minutes this service asks the home router to forward an
     outside port to it (UPnP or NAT-PMP, tools/portmap.py) and notes the box's IPv6
@@ -46,6 +46,7 @@ Who may ask what:
 Python's standard library and the `openssl` and `ip` commands only.
 
   remote-server.py init [--prefix /maps/] [--upstream http://127.0.0.1:8080/] [--listen 8443] [--ipv6]
+                       [--router http://127.0.0.1:17777]
   remote-server.py serve [--port 8092] [--host 127.0.0.1]     also always on data/remote/run/remote.sock
   remote-server.py devices | remove <id> | pair | status
 
@@ -208,7 +209,7 @@ def sign(request_pem, days, extensions, public_key=None):
         return openssl(*args, stdin=request_pem)
 
 
-def init(prefix, upstream, listen, ipv6):
+def init(prefix, upstream, listen, ipv6, router="http://fieldmap-brouter:17777"):
     """Makes the certificate authority, the gateway's certificate and the gateway's
     configuration, each only if it is not there yet (the configuration always)."""
     for folder in (REMOTE, GATEWAY, os.path.join(GATEWAY, "nginx"), RUN):
@@ -241,7 +242,7 @@ def init(prefix, upstream, listen, ipv6):
     if not os.path.isfile(DEVICES):
         save_devices([])
     with open(os.path.join(GATEWAY, "nginx", "default.conf"), "w") as f:
-        f.write(gateway_conf(prefix, upstream, listen, ipv6))
+        f.write(gateway_conf(prefix, upstream, listen, ipv6, router))
     print("Wrote the gateway's configuration.")
 
 
@@ -288,14 +289,14 @@ def share_locations():
 
 # The app's routing data (scripts/build-routing.sh), at /routing/ as on the box's own web server:
 # the index and BRouter's files, read from data/routing (mounted into the gateway's container),
-# and nothing else of that folder.
+# the route service (route_locations()), and nothing else of that folder.
 # The index changes with every build under the same name: asked anew each time.
 ROUTING_PATHS = (("= /routing/index.json", '        add_header Cache-Control "no-cache";\n'),
                  (r'~ "^/routing/[EW][0-9]{1,3}_[NS][0-9]{1,2}\.rd5$"', ""))
 
 
-def routing_locations():
-    """The gateway's part for the routing data: files only, for paired devices only."""
+def routing_locations(router):
+    """The gateway's part for the routing data: the files and the route service, for paired devices only."""
     out = ""
     for match, extra in ROUTING_PATHS:
         out += f"""    location {match} {{
@@ -304,11 +305,56 @@ def routing_locations():
         root /usr/share/nginx;
 {extra}    }}
 """
-    return out + """    location /routing/ { return 404; }
+    return out + route_locations(router) + """    location /routing/ { return 404; }
 """
 
 
-def gateway_conf(prefix, upstream, listen, ipv6=False):
+# The route service (brouter/), at /routing/route as on the box's own web server, with the same
+# checks word for word (web/nginx.conf, pi/nginx/routing-nginx.conf; the tests compare them).
+ROUTE_CHECKS = r"""        if ($arg_profile !~ "^(car-vario|hiking-mountain|trekking)$") { return 400; }
+        # Route Options, Way and avoid areas (print/src/routing.js routeAsk): only these settings, as numbers.
+        if ($args !~ "^(lonlats=[^&]+|profile=(car-vario|hiking-mountain|trekking)|format=geojson|v=[0-9]{1,20}|alternativeidx=[0-3]|profile:(avoid_motorways|use_offroad|consider_town|iswet)=1|profile:(allow_steps=0|shortest_way=1)|profile:vmax=[0-9]{2,3}|profile:SAC_scale_limit=[1-6]|nogos=-?[0-9.]{1,12},-?[0-9.]{1,12},[0-9]{1,6}(%7[Cc]-?[0-9.]{1,12},-?[0-9.]{1,12},[0-9]{1,6})*|polygons=-?[0-9.]{1,12}(,-?[0-9.]{1,12})+(%7[Cc]-?[0-9.]{1,12}(,-?[0-9.]{1,12})+)*|polylines=-?[0-9.]{1,12}(,-?[0-9.]{1,12})+(%7[Cc]-?[0-9.]{1,12}(,-?[0-9.]{1,12})+)*)(&(lonlats=[^&]+|profile=(car-vario|hiking-mountain|trekking)|format=geojson|v=[0-9]{1,20}|alternativeidx=[0-3]|profile:(avoid_motorways|use_offroad|consider_town|iswet)=1|profile:(allow_steps=0|shortest_way=1)|profile:vmax=[0-9]{2,3}|profile:SAC_scale_limit=[1-6]|nogos=-?[0-9.]{1,12},-?[0-9.]{1,12},[0-9]{1,6}(%7[Cc]-?[0-9.]{1,12},-?[0-9.]{1,12},[0-9]{1,6})*|polygons=-?[0-9.]{1,12}(,-?[0-9.]{1,12})+(%7[Cc]-?[0-9.]{1,12}(,-?[0-9.]{1,12})+)*|polylines=-?[0-9.]{1,12}(,-?[0-9.]{1,12})+(%7[Cc]-?[0-9.]{1,12}(,-?[0-9.]{1,12})+)*))*$") { return 400; }
+        # One lonlats only: the check below reads the first, BRouter takes the last.
+        if ($args ~ "(^|&)lonlats=.*&lonlats=") { return 400; }
+        if ($arg_lonlats !~ "^-?[0-9.]{1,12},-?[0-9.]{1,12}((\||%7[Cc])-?[0-9.]{1,12},-?[0-9.]{1,12}){1,29}$") { return 400; }
+"""
+
+
+def route_locations(router):
+    """The gateway's part for the route service: routes for paired devices only, passed on to
+    BRouter as the box's web server passes them on, with the same answers: 404 with
+    X-Route-No-Way when there is no way, 503 while the route service is not running.
+    The device is checked first, in a location of its own: beside the route's error pages, a
+    device check that fails (500) would come back as "no way", and the app would keep that.
+    No route cache: the web server's cache belongs to its own nginx (no other may share it), and
+    the app keeps the legs it gets anyway."""
+    if re.fullmatch(r"http://[0-9.]+:[0-9]{2,5}", router):
+        upstream = f"        proxy_pass {router}/brouter?$args&format=geojson;\n"
+    else:
+        # A container, looked up at each request: the gateway starts without the route service.
+        upstream = ("        resolver 127.0.0.11 valid=30s ipv6=off;\n"
+                    f"        set $brouter {router};\n"
+                    "        proxy_pass $brouter/brouter?$args&format=geojson;\n")
+    return """    location = /routing/route {
+        limit_except GET { deny all; }
+        auth_request /_device;
+        # No such file: on to the route once the device is checked (after the access phase).
+        root /var/empty;
+        try_files /no-such-file @route;
+    }
+    location @route {
+""" + ROUTE_CHECKS + upstream + """        proxy_read_timeout 900;   # the route service gives up first (ROUTE_TIMEOUT, at most 900 s)
+        proxy_intercept_errors on;
+        error_page 400 404 500 = @no_way;
+        error_page 502 504 = @no_router;
+    }
+    # The app keeps a leg with no way only when it has this header: any other answer is asked again later.
+    location @no_way { add_header X-Route-No-Way 1 always; return 404; }
+    location @no_router { return 503; }
+"""
+
+
+def gateway_conf(prefix, upstream, listen, ipv6=False, router="http://fieldmap-brouter:17777"):
     """nginx for the remote gateway: TLS with a certificate demanded from the visitor, every
     request checked against the device list, and only what the app needs behind it."""
     if not prefix.startswith("/") or not prefix.endswith("/") or not re.fullmatch(r"[A-Za-z0-9/_.-]+", prefix):
@@ -317,6 +363,8 @@ def gateway_conf(prefix, upstream, listen, ipv6=False):
         raise ValueError("the upstream must look like http://127.0.0.1:8080/")
     if not re.fullmatch(r"([0-9.]+:)?[0-9]{2,5}", listen):
         raise ValueError("listen must be a port, or address:port")
+    if not re.fullmatch(r"http://[A-Za-z0-9.-]+:[0-9]{2,5}", router):
+        raise ValueError("the router must look like http://127.0.0.1:17777")
     port = listen.split(":")[-1]
     six = f"    listen [::]:{port} ssl;\n" if ipv6 and ":" not in listen else ""
     allowed = "^" + re.escape(prefix).replace("\\/", "/") + APP_PATHS + "$"
@@ -394,7 +442,7 @@ server {{
     }}
 
 {share_locations()}
-{routing_locations()}
+{routing_locations(router)}
 {nothing_else}}}
 """
 
@@ -1567,6 +1615,7 @@ def main():
     p.add_argument("--upstream", default="http://tileserver:8080/", help="the tile server as the gateway reaches it")
     p.add_argument("--listen", default="8443", help="port (or address:port) the gateway listens on")
     p.add_argument("--ipv6", action="store_true", help="also listen on IPv6 (a gateway on the host's own network)")
+    p.add_argument("--router", default="http://fieldmap-brouter:17777", help="the route service as the gateway reaches it")
     p = sub.add_parser("serve", help="answer the app and the gateway, and keep the router's port open")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=0, help="also listen on this port (the socket is always there)")
@@ -1579,7 +1628,7 @@ def main():
     args = parser.parse_args()
 
     if args.command == "init":
-        init(args.prefix, args.upstream, args.listen, args.ipv6)
+        init(args.prefix, args.upstream, args.listen, args.ipv6, args.router)
     elif args.command == "serve":
         serve(args.host, args.port)
     elif args.command == "devices":

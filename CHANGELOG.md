@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Routes through Remote Access.** Paired devices away from the local network now reach the route service
+  (`/routing/route`) through the gateway, with the same checks and answers as on the web server: 404 with
+  X-Route-No-Way for no way, 503 while the route service is not running. The device is checked first, so a failed
+  check never comes back as "no way". No route cache in the gateway. Run the installer (or `./scripts/remote.sh
+  setup`) again to write the gateway's new configuration.
+
 - **Route service checks.** A request with a second lonlats is refused (the waypoint check read the first, BRouter
   took the last). The "no way" answer carries X-Route-No-Way, so the app keeps only that one as no way and asks
   again after any other error. install-nginx.sh keeps the route cache file it had when nginx refuses a new one.

@@ -131,7 +131,8 @@ choice per scale in the print tool.
   IPv6 firewall where the router lets it (UPnP IGD 2). The device learns all these addresses whenever it is home.
 - **The gateway lets in only paired devices.** It is an nginx container that refuses everyone without a
   certificate this server issued, checks every request against the list of paired devices, and serves only what the app
-  needs: styles, fonts, symbols and data tiles, and the few sharing addresses (below). Not the
+  needs: styles, fonts, symbols and data tiles, the routing data, the route service (`/routing/route`, with the same
+  checks as the web server; no route cache of its own), and the few sharing addresses (below). Not the
   pictures the tile server draws, not the print tool, not the Map Builder, nothing else. It limits connections per visitor. Its nginx image is pinned by its digest; nginx's security fixes come with an update of this repository.
 - **A firewall on the server itself** (see [Firewall](reference.md#firewall) in the reference) lets nothing in from outside the local network
   and VPNs but the gateway, and answers nothing else. Devices at home, and the server's own connections out, are not

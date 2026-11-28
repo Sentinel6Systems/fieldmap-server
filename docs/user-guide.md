@@ -474,7 +474,7 @@ picks up are kept for a week. In the app, messages also go over the mesh radio w
 
 ## Remote access
 
-Remote access lets paired devices use the server's maps (and location sharing) over the internet. **Remote
+Remote access lets paired devices use the server's maps, location sharing and route service over the internet. **Remote
 Connectivity** is disabled until you enable it. There are two **Remote Connectivity Method** options, used one at
 a time:
 

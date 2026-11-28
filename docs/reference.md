@@ -767,6 +767,15 @@ NETBIRD_IMAGE=netbirdio/netbird@sha256:<digest>  # another NetBird client image 
 
 Put them in `.env` and run `./scripts/remote.sh setup` again. To forward a port by hand, use the Remote Access page (see the [user guide](user-guide.md#remote-access)).
 
+**What the gateway serves** (`tools/remote-server.py`, `gateway_conf()`), to paired devices only: the map styles,
+fonts, symbols and data tiles; `/routing/index.json` and the `.rd5` files; the route service at `/routing/route`;
+and the [sharing addresses](#sharing-interface). Everything else is 404. The route service gets the same checks as on
+the web server (`web/nginx.conf`, `pi/nginx/routing-nginx.conf`): GET only, the app's profiles, only the known
+settings, one `lonlats` with at most 30 points. No way found: 404 with `X-Route-No-Way: 1`; the route service not
+running: 503. The device check comes first, so a failed check is a plain 500 and never "no way". The gateway passes
+routes to the route service directly (`fieldmap-brouter:17777`, or `127.0.0.1:17777` beside a machine's own nginx;
+`remote-server.py init --router`) and keeps no route cache: the web server's cache belongs to its own nginx.
+
 ```bash
 ./scripts/remote.sh status          # can devices reach the server from outside, and how
 ./scripts/remote.sh pair            # open pairing for ten minutes
