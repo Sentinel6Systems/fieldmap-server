@@ -155,7 +155,7 @@ command line runs.
 | Path | What it is |
 |---|---|
 | `docker-compose.yml`, `.env.example` | The services: `tileserver`, `web` (print tool + proxy) and `wmm` (magnetic model updates) |
-| `config.json`, `config-basic.json` | TileServer GL configs: all six styles and the `topo-usgs` scale bands, or `osm`+`overlay` with only a base map |
+| `config.json`, `config-basic.json` | TileServer GL configs: all five styles and the `topo-usgs` scale bands, or `osm`+`overlay` with only a base map |
 | `guide/` | The User Guide page, served at `/guide/` |
 | `docs/` | This reference, the user guide and the design notes |
 | `ui/` | What every page shares: the look (`fieldmap.css`), the header (`nav.js`), and the Maps page (`maps.tmpl`) |
@@ -177,18 +177,17 @@ command line runs.
 | Style | Description | Data files needed |
 |---|---|---|
 | `osm` | OpenStreetMap look | `basemap.mbtiles` |
-| `topo-light` | Topographic, light colors, contours, hillshade; the screen style | all three |
-| `topo-dark` | Topographic, dark colors, for night use | all three |
 | `overlay` | Transparent roads and labels, for use over aerial imagery | `basemap.mbtiles` |
-| `topo-print` | `topo-light` tuned for paper: smaller labels, road names from z11/z13, dark outlined buildings, town names, lighter hillshade | all three |
-| `topo-usgs` | Second paper style in the manner of a USGS quadrangle: white paper, green woodland, brown contours with monospace elevations, red and black cased roads, railway ties, dashed seasonal water with flow arrows, banded park and military boundaries | all three; optional `extras`, `usdata` |
+| `topo-print` | Topographic, tuned for paper: small labels, road names from z11/z13, dark outlined buildings, town names, lighter hillshade | all three |
+| `topo-usgs` | The screen style, and the second paper style: in the manner of a USGS quadrangle, white paper, green woodland, brown contours with monospace elevations, red and black cased roads, railway ties, dashed seasonal water with flow arrows, banded park and military boundaries | all three; optional `extras`, `usdata` |
+| `topo-usgs-dark` | `topo-usgs` for use at night: dark paper, light lines and text, the same symbols and hues | as `topo-usgs` |
 
 `topo-print` and `topo-usgs` read the same tile sets, so the print tool can switch between them (the **Map Style**
-menu; the choice is remembered). `topo-usgs` is generated, not hand-edited:
+menu; the choice is remembered). `topo-usgs` and `topo-usgs-dark` are generated, not hand-edited:
 
 ```
-python3 tools/make-usgs-sprite.py   # sprites/usgs*: the topo sprite plus patterns and symbols (needs Pillow)
-python3 tools/make-topo-usgs.py     # styles/topo-usgs.json
+python3 tools/make-usgs-sprite.py   # sprites/usgs* and usgs-dark*: the topo sprite plus patterns and symbols (needs Pillow)
+python3 tools/make-topo-usgs.py     # styles/topo-usgs.json, its scale bands and topo-usgs-dark.json
 ```
 
 Line widths in the generator are millimeters on paper at 1:24,000 and scale gently with zoom. Route shields come from
@@ -678,16 +677,16 @@ TileServer GL serves rendered raster tiles for each style, on x86 and ARM alike.
 Add a map source in ATAK/WinTAK/iTAK with this URL pattern:
 
 ```
-http://<server-host>:8080/styles/topo-light/{z}/{x}/{y}.jpg
+http://<server-host>:8080/styles/topo-usgs/{z}/{x}/{y}.jpg
 ```
 
 On a server installed with `scripts/install-nginx.sh`, the tile server sits behind nginx at `/maps/` instead:
 
 ```
-http://<pi-host>/maps/styles/topo-light/{z}/{x}/{y}.jpg
+http://<pi-host>/maps/styles/topo-usgs/{z}/{x}/{y}.jpg
 ```
 
-Replace `topo-light` with `osm` or `topo-dark` for the other styles. For higher resolution screens, use
+Replace `topo-usgs` with `topo-usgs-dark` or `osm` for the other styles. For higher resolution screens, use
 `.../{z}/{x}/{y}@2x.jpg`. `overlay` is see-through and needs PNG, which JPEG cannot do: `.../overlay/{z}/{x}/{y}.png`.
 
 Every style answers both endings, so map sources that already use `.png` keep working. JPEG is the one to use for

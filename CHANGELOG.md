@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Topo USGS Dark, and no more Topo Light and Topo Dark.** A new style, `topo-usgs-dark`: Topo USGS for use at
+  night, with dark paper and light lines and text, made by the same generator. `topo-usgs` and `topo-usgs-dark`
+  replace `topo-light` and `topo-dark`, which are removed. TAK clients and other tile users must change their
+  address from `/styles/topo-light/` to `/styles/topo-usgs/` (or `/styles/topo-dark/` to `/styles/topo-usgs-dark/`).
+  Run the installer again after the update so that the tile server reads the new list of styles.
+
 - **Push-to-talk.** A new service, `fieldmap-voice` (`tools/voice-server.py`), lets the Fieldmap app's devices talk
   like radios: to everybody or to one person, one person at a time, Opus over a WebSocket at `/mapvoice/` on the
   web server and through the gateway (no new port). Each transmission is kept for a week as an Ogg Opus file

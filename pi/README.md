@@ -88,7 +88,7 @@ nginx and a list of what it changed. A second run changes nothing and restarts n
 with an error and says why when something fails. (`scripts/install-pi.sh`, its old name, still runs it.)
 
 The pages are then at `/map/` (the map; `/maps/` and `/mapprinter/` lead there), `/guide/`, `/phones/` (Devices),
-`/routing/` and `/maps/` (the tile server; TAK clients use `http://<server>/maps/styles/topo-light/{z}/{x}/{y}.jpg`,
+`/routing/` and `/maps/` (the tile server; TAK clients use `http://<server>/maps/styles/topo-usgs/{z}/{x}/{y}.jpg`,
 see [Tile addresses](../docs/reference.md#tile-addresses-for-tak-and-other-apps)).
 
 ### What install-nginx.sh does, step by step

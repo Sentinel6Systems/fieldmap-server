@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Build sprites/usgs*: the topo sprite sheet plus the area patterns and point
-symbols used by styles/topo-usgs.json. Needs Pillow. Run from the repository root:
+symbols used by styles/topo-usgs.json, and sprites/usgs-dark* with the same symbols in
+night colours for styles/topo-usgs-dark.json. Needs Pillow. Run from the repository root:
 
     python3 tools/make-usgs-sprite.py
 """
+import colorsys
 import json
 from PIL import Image, ImageDraw
 
@@ -151,10 +153,34 @@ EXTRA = {"pat_marsh": marsh, "pat_sand": sand, "pat_rock": rock, "pat_cemetery":
          "sym_obstacle": obstacle, "pat_floodway": floodway,
          **{f"usgs-interstate_{n}": interstate(wd) for n, wd in zip(range(1, 7), (17, 17, 21, 25, 29, 33))}}
 
-for suffix, ratio in (("", 1), ("@2x", 2)):
+
+def night(im):
+    """The symbol in night colours, as night() in make-topo-usgs.py: white to the dark paper,
+    black to light grey, other colours with their lightness turned round."""
+    out = im.copy()
+    px = out.load()
+    for y in range(out.height):
+        for x in range(out.width):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+            if s < 0.05 and l > 0.95:
+                rgb = (0x1b, 0x1f, 0x26)
+            elif s < 0.05 and l < 0.05:
+                rgb = (0xd6, 0xd3, 0xc8)
+            else:
+                rgb = tuple(round(v * 255) for v in colorsys.hls_to_rgb(h, 0.12 + (1 - l) * 0.76, s * 0.85))
+            px[x, y] = (*rgb, a)
+    return out
+
+
+for (suffix, ratio), dark in ((sr, d) for d in (False, True) for sr in (("", 1), ("@2x", 2))):
     base = Image.open(f"sprites/topo{suffix}.png").convert("RGBA")
     index = json.load(open(f"sprites/topo{suffix}.json"))
     made = [(name, *fn(ratio)) for name, fn in EXTRA.items()]
+    if dark:   # the interstate shield keeps its colours: its number is white in both styles
+        made = [(n, im if n.startswith("usgs-interstate") else night(im), w, h) for n, im, w, h in made]
     pad = ratio
     strip_h = max(im.height for _, im, _, _ in made) + 2 * pad
     sheet = Image.new("RGBA", (max(base.width, sum(im.width + pad for _, im, _, _ in made) + pad), base.height + strip_h), (0, 0, 0, 0))
@@ -164,6 +190,7 @@ for suffix, ratio in (("", 1), ("@2x", 2)):
         sheet.paste(im, (x, base.height + pad))
         index[name] = {"x": x, "y": base.height + pad, "width": im.width, "height": im.height, "pixelRatio": ratio}
         x += im.width + pad
-    sheet.save(f"sprites/usgs{suffix}.png", optimize=True)
-    json.dump(index, open(f"sprites/usgs{suffix}.json", "w"), indent=1)
-    print(f"sprites/usgs{suffix}: {sheet.width}x{sheet.height}, {len(index)} images")
+    name = "usgs-dark" if dark else "usgs"
+    sheet.save(f"sprites/{name}{suffix}.png", optimize=True)
+    json.dump(index, open(f"sprites/{name}{suffix}.json", "w"), indent=1)
+    print(f"sprites/{name}{suffix}: {sheet.width}x{sheet.height}, {len(index)} images")

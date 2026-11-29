@@ -612,3 +612,63 @@ for band, scale in BANDS.items():
     with open(f"styles/topo-usgs-{band}.json", "w") as f:
         f.write(json.dumps(variant, indent=2) + "\n")
 print(f"styles/topo-usgs-{{{','.join(BANDS)}}}.json: sizes fixed for each print scale")
+
+# ------------------------------------------------------------------ night: styles/topo-usgs-dark.json
+# The same map for use at night, as Topo USGS Dark: dark paper, light lines and text, the same
+# hues. Every colour above is turned round by lightness (white paper goes dark, black lines go
+# light), with the main colours chosen by hand. The symbols and patterns come from
+# sprites/usgs-dark (make-usgs-sprite.py), made the same way. Route shields keep their colours.
+import colorsys
+
+NIGHT = {
+    "#ffffff": "#1b1f26",          # paper, casings, halos
+    "#000000": "#d6d3c8",          # roads, rail, text
+    C["wood"]: "#2f4d28", C["water"]: "#213a52", C["ice"]: "#34404c",
+    C["built"]: "#3a3330", C["industrial"]: "#36323f", C["commercial"]: "#3d342b", C["civic"]: "#3b3828",
+    "#1a1a1a": "#a7a49a",          # buildings
+    "#8c8c8c": "#6c6a64",          # large buildings, aeroways
+    "#ececec": "#34373d", "#dcdcdc": "#3a3d43", "#cfcfcf": "#3f4247", "#3c3c3c": "#8e8c86",
+}
+
+
+def night(c):
+    """A colour of the day style for the night style: lightness turned round, hue kept, a little less vivid."""
+    if not (isinstance(c, str) and c.startswith("#") and len(c) == 7):
+        return c
+    if c in NIGHT:
+        return NIGHT[c]
+    r, g, b = (int(c[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    l = 0.12 + (1 - l) * 0.76         # never pure black or white
+    s *= 0.85
+    return "#" + "".join(f"{round(v * 255):02x}" for v in colorsys.hls_to_rgb(h, l, s))
+
+
+def night_all(v):
+    if isinstance(v, list):
+        return [night_all(x) for x in v]
+    if isinstance(v, dict):
+        return {k: night_all(x) for k, x in v.items()}
+    return night(v)
+
+
+dark = copy.deepcopy(style)
+dark["name"] = "Topo USGS Dark"
+dark["sprite"] = "/sprites/usgs-dark"
+for layer in dark["layers"]:
+    if layer["id"].startswith("shield-"):
+        layer["paint"]["icon-opacity"] = 0.8     # the sprite's own white shields, less bright at night
+        continue                       # their numbers stay white and black
+    if "paint" in layer:
+        layer["paint"] = {k: night_all(v) if "color" in k else v for k, v in layer["paint"].items()}
+    if layer["id"].startswith("hillshade"):
+        # Shadows darken the paper; the lit slopes lighten it only a little.
+        layer["paint"].update({"raster-opacity": 0.45, "raster-brightness-min": 0.0, "raster-brightness-max": 0.45,
+                               "raster-contrast": 0.3})
+    if layer["id"] == "wood":
+        layer["paint"]["fill-opacity"] = 0.55
+    if layer["id"] == "building":
+        layer["paint"]["fill-opacity"] = 0.7
+with open("styles/topo-usgs-dark.json", "w") as f:
+    f.write(json.dumps(dark, indent=2) + "\n")
+print("styles/topo-usgs-dark.json: the same layers in night colours")

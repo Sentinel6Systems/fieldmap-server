@@ -20,14 +20,6 @@
       "style": "osm.json",
       "serve_rendered": true
     },
-    "topo-light": {
-      "style": "topo-light.json",
-      "serve_rendered": true
-    },
-    "topo-dark": {
-      "style": "topo-dark.json",
-      "serve_rendered": true
-    },
     "overlay": {
       "style": "overlay.json",
       "serve_rendered": true
@@ -38,6 +30,10 @@
     },
     "topo-usgs": {
       "style": "topo-usgs.json",
+      "serve_rendered": true
+    },
+    "topo-usgs-dark": {
+      "style": "topo-usgs-dark.json",
       "serve_rendered": true
     },
     "topo-usgs-12k": {

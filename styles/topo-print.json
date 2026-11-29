@@ -6396,6 +6396,6 @@
     }
   ],
   "metadata": {
-    "fieldmap-server": "Print-tuned variant of topo-light. 1 CSS px = 1/100 in on paper, so text-size 10 \u2248 7 pt. Print zooms: 1:12k\u2248z15.2, 1:24k\u2248z14.2, 1:50k\u2248z13.2, 1:100k\u2248z12.2."
+    "fieldmap-server": "Print-tuned topographic style. 1 CSS px = 1/100 in on paper, so text-size 10 \u2248 7 pt. Print zooms: 1:12k\u2248z15.2, 1:24k\u2248z14.2, 1:50k\u2248z13.2, 1:100k\u2248z12.2."
   }
 }

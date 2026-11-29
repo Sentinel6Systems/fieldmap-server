@@ -4,8 +4,8 @@ A self-hosted, fully offline topographic map server for the region of your choic
 machine, x86-64 or ARM64, build your maps once, and the server delivers them over its local network with no
 internet.
 
-- **Maps** in the browser, in six styles (light and dark topographic, OpenStreetMap, two print styles and a
-  transparent overlay), as vector tiles for web and mobile apps and raster tiles for ATAK, WinTAK and iTAK.
+- **Maps** in the browser, in five styles (a USGS-style topographic map for the day and one for the night, OpenStreetMap, a print
+  style and a transparent overlay), as vector tiles for web and mobile apps and raster tiles for ATAK, WinTAK and iTAK.
 - **One shared map** in the browser: markers, arrows, shapes and routes along roads and trails, shared live with
   the devices on the server, plus **Messages** between them.
 - **Print**: exact-scale sheets (1:12k to 1:100k, Letter to Arch C) and binder-ready atlases, with an

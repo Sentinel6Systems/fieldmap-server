@@ -426,7 +426,7 @@ check() {
 # The tile server needs a little while after a (re)start.
 for _ in $(seq 60); do [ "$(code /maps/styles.json)" = 200 ] && break; sleep 2; done
 check /maps/styles.json 200 "tile server"
-check /maps/styles/topo-light/ 200 "a style's own page"
+check /maps/styles/topo-usgs/ 200 "a style's own page"
 check /map/ 200 "the map"
 check /mapprinter/ 301 "the old map printer address, sent on to /map/"
 check /guide/ 200 "User Guide"
@@ -473,7 +473,7 @@ if [ "$BUILDER" = yes ]; then
         echo "      for an Access Code, set ADMIN_PIN=<code> in $REPO/.env and run this script again."
     fi
 fi
-echo "TAK clients: http://<server>/maps/styles/topo-light/{z}/{x}/{y}.jpg"
+echo "TAK clients: http://<server>/maps/styles/topo-usgs/{z}/{x}/{y}.jpg"
 
 if [ "$NEED_REBOOT" = 1 ]; then
     echo

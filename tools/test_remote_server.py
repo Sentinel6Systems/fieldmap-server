@@ -284,11 +284,11 @@ class RemoteServerTest(unittest.TestCase):
         self.assertIn("listen [::]:8443 ssl;", conf)
         self.assertIn("server_tokens off;", conf)
         allowed = re.search(r'if \(\$uri !~ "(.*)"\)', conf).group(1)
-        for path in ["/maps/styles.json", "/maps/styles/topo-light/style.json", "/maps/styles/topo-light/sprite@2x.png",
+        for path in ["/maps/styles.json", "/maps/styles/topo-usgs/style.json", "/maps/styles/topo-usgs/sprite@2x.png",
                      "/maps/fonts/Open Sans Regular,Open Sans Bold/0-255.pbf", "/maps/data/basemap.json",
                      "/maps/data/basemap/14/8529/5974.pbf", "/maps/data/hillshade/12/2132/1493.webp"]:
             self.assertRegex(path, allowed)
-        for path in ["/maps/styles/topo-light/14/8529/5974.png", "/maps/styles/topo-light/wmts.xml", "/maps/",
+        for path in ["/maps/styles/topo-usgs/14/8529/5974.png", "/maps/styles/topo-usgs/wmts.xml", "/maps/",
                      "/maps/index.html", "/mapprinter/", "/mapadmin/", "/maps/data/basemap/", "/maps/../etc/passwd",
                      "/maps/data/basemap/14/1/1.pbf/x", "/maps/files/nav.js"]:
             self.assertNotRegex(path, allowed)
