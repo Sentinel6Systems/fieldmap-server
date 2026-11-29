@@ -55,6 +55,33 @@ class AdminServerTest(unittest.TestCase):
 
     # ---------- Pi mode ----------
 
+    # ---------- what is installed ----------
+
+    def test_installed_names_only_while_the_file_is_the_built_one(self):
+        path = os.path.join(self.data, "basemap.mbtiles")
+        with open(path, "wb") as f:
+            f.write(b"x" * 100)
+        built = int(time.time())
+        os.utime(path, (built - 5, built - 5))
+        mtime = self.m.layer_mtime("basemap")
+        self.m.write_json(self.m.STATE, {"basemap": {"names": ["Delaware"], "built": built, "mtime": mtime}})
+        self.assertEqual(self.m.layers_status()["basemap"]["names"], ["Delaware"])
+        os.utime(path, (built + 3600, built + 3600))          # a larger region copied over it
+        now = self.m.layers_status()["basemap"]
+        self.assertTrue(now["present"])
+        self.assertNotIn("names", now)                         # "built outside the Map Builder"
+
+    def test_installed_names_of_an_older_record(self):
+        path = os.path.join(self.data, "basemap.mbtiles")
+        with open(path, "wb") as f:
+            f.write(b"x" * 100)
+        built = int(time.time())
+        self.m.write_json(self.m.STATE, {"basemap": {"names": ["Delaware"], "built": built}})   # no "mtime"
+        os.utime(path, (built - 600, built - 600))             # written by that build
+        self.assertEqual(self.m.layers_status()["basemap"]["names"], ["Delaware"])
+        os.utime(path, (built + 3600, built + 3600))           # copied in later
+        self.assertNotIn("names", self.m.layers_status()["basemap"])
+
     def test_pi_mode_from_ram(self):
         self.assertTrue(self.m.pi_mode())
         self.ram = 7.6                           # an 8 GB machine

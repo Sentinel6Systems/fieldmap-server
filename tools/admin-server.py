@@ -870,7 +870,7 @@ def run_job():
     state = read_json(STATE, {})
     for k in request["layers"]:
         state[k] = {"regions": request["regions"], "names": request["names"], "built": int(time.time()),
-                    "options": request["options"]}
+                    "options": request["options"], "mtime": layer_mtime(k)}
     write_json(STATE, state)
     print("\nRestarting the map server so that it reads the new files.", flush=True)
     if docker("ps", "-aq", "--filter", "name=^tileserver$").stdout.strip():
@@ -907,6 +907,25 @@ def placeholder(path):
         return False
 
 
+def layer_mtime(key):
+    """When the layer's file was last written (for the routing data, its index); None without one."""
+    path = os.path.join(DATA, LAYERS[key][1])
+    try:
+        return int(os.path.getmtime(os.path.join(path, "index.json") if os.path.isdir(path) else path))
+    except OSError:
+        return None
+
+
+def still_built(record, mtime):
+    """True when the installed file is still the one the Map Builder's record is about. A file copied
+    over it, or built from the command line, is not: the page then says it was built outside it."""
+    if mtime is None:
+        return False
+    if "mtime" in record:
+        return abs(record["mtime"] - mtime) <= 2
+    return mtime <= record.get("built", 0) + 60      # a record from before "mtime" was kept
+
+
 def layers_status():
     state = read_json(STATE, {})
     out = {}
@@ -918,7 +937,10 @@ def layers_status():
         else:
             size = os.path.getsize(path) if os.path.exists(path) else 0
             present = size > 0 and not placeholder(path)
-        out[key] = {"present": present, "size_gb": round(size / 1024 ** 3, 2), **state.get(key, {})}
+        record = state.get(key, {})
+        if not still_built(record, layer_mtime(key)):
+            record = {}
+        out[key] = {"present": present, "size_gb": round(size / 1024 ** 3, 2), **record}
     return out
 
 

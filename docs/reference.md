@@ -88,7 +88,9 @@ On a machine with less than 8 GB of RAM it builds in Pi mode (see [Builds on a R
 
 A build from the page writes `data/admin/region.env` and runs `build-region.sh --staged` with it. New files are
 written to `data/incoming` and moved into `data/` together when every step has finished; then the tile server is
-restarted. `tools/make-admin-regions.py` (run in the tool container) rewrites `admin/regions.json`,
+restarted. The page lists each installed layer with the regions of the build that made it (`data/admin/state.json`);
+a layer file copied into `data/` by hand, or built from the command line, is listed as built outside the Map Builder.
+`tools/make-admin-regions.py` (run in the tool container) rewrites `admin/regions.json`,
 `admin/land.json` and `admin/places.json` to pick up new extracts and current download sizes.
 
 ## Builds on a Raspberry Pi

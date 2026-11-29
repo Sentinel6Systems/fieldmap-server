@@ -2,6 +2,10 @@
 
 ## Since v1.0.0
 
+- **Map Builder: installed layers.** A layer file copied into `data/` by hand (for example a larger region built
+  on another machine), or built from the command line, is now listed as built outside the Map Builder instead of
+  with the regions of the earlier build it replaced.
+
 - **Routes through Remote Access.** Paired devices away from the local network now reach the route service
   (`/routing/route`) through the gateway, with the same checks and answers as on the web server: 404 with
   X-Route-No-Way for no way, 503 while the route service is not running. The device is checked first, so a failed
