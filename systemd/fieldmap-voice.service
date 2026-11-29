@@ -1,0 +1,40 @@
+# Systemd unit for push-to-talk between the Fieldmap Android apps (scripts/remote.sh
+# voice-serve): the service that passes the voice of the device that talks on to the others, and
+# keeps each transmission for a week; at home through the web server and from outside through
+# the remote gateway.
+#
+# scripts/remote.sh setup installs this file with the path of your clone and its owner
+# filled in. The service takes what devices send, so it is shut in: it may write only
+# data/voice/, cannot read data/remote/ (the box's certificate authority and its list of
+# devices) or data/share/ (positions, markers, messages), talks to nothing but this machine
+# itself, and has a ceiling on its memory.
+
+[Unit]
+Description=fieldmap-server push-to-talk for the Android app
+After=network.target
+RequiresMountsFor=/opt/fieldmap-server/data
+
+[Service]
+User=fieldmap
+WorkingDirectory=/opt/fieldmap-server
+ExecStart=/opt/fieldmap-server/scripts/remote.sh voice-serve
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths=/opt/fieldmap-server/data/voice
+InaccessiblePaths=-/opt/fieldmap-server/data/remote
+InaccessiblePaths=-/opt/fieldmap-server/data/share
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

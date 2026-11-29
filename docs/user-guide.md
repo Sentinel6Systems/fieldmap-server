@@ -19,10 +19,11 @@ with the Fieldmap app. The **local network** is the Wi-Fi or wired network the s
 8. [Install the app and pair a device](#install-the-app-and-pair-a-device)
 9. [Location sharing](#location-sharing)
 10. [Messages](#messages)
-11. [Remote access](#remote-access)
-12. [Update the server](#update-the-server)
-13. [Back up the server](#back-up-the-server)
-14. [Troubleshooting](#troubleshooting)
+11. [Push-to-talk](#push-to-talk)
+12. [Remote access](#remote-access)
+13. [Update the server](#update-the-server)
+14. [Back up the server](#back-up-the-server)
+15. [Troubleshooting](#troubleshooting)
 
 ## Set up the server
 
@@ -471,6 +472,23 @@ enabled on the server (Admin › Devices, step 2). Nobody has to share their own
 Each message shows its status: **Waiting**, **Not Sent**, **Sent (Server)**, **Delivered**, or for the group
 **Delivered to N**. The server keeps a message until it is delivered; group messages and messages that nobody
 picks up are kept for a week. In the app, messages also go over the mesh radio when the server can't be reached.
+
+## Push-to-talk
+
+Devices with the Fieldmap app talk to each other like radios: hold the button and speak, to everybody on the server
+or to one person. One person talks at a time; the others hear it at once. It works on the local network, and for
+paired devices through remote access too. Push-to-talk is disabled until the server owner enables it.
+
+1. **On the server:** **Admin** › **Devices**, then **Enable** under **Push-to-Talk** (below the numbered steps).
+   **Connected Devices** lists who is connected, and who is talking.
+2. **In the app:** use push-to-talk once the app supports it.
+
+Each transmission is recorded on the server for 7 days, so that users can play what they missed (at most 256 MB
+together; the oldest go first). **Delete All Recordings** removes them. **Disable** stops push-to-talk for everyone
+and keeps the recordings.
+
+> **Caution:** There is no sign-in. While push-to-talk is enabled, anyone on the local network can listen and play
+> the recordings. Don't enable it on a network that strangers can join.
 
 ## Remote access
 

@@ -319,6 +319,21 @@ class RemoteServerTest(unittest.TestCase):
             self.assertNotIn("admin", conf)
             self.assertEqual(1, conf.count("location / {"), "one catch-all only, or nginx refuses to start")
 
+    def test_the_gateway_lets_push_to_talk_through_and_nothing_else_of_it(self):
+        for prefix in ("/maps/", "/"):
+            conf = self.rs.gateway_conf(prefix, "http://127.0.0.1:8080/", "8443", True)
+            blocks = re.findall(r"    location ([^\n]*mapvoice[^\n]*) \{\n(.*?)\n    \}\n", conf, re.S)
+            self.assertEqual(["= /mapvoice/info", "= /mapvoice/clips", '~ "^/mapvoice/clips/[0-9a-f]{32}$"', "= /mapvoice/talk"],
+                             [match for match, _ in blocks])
+            for match, block in blocks:
+                self.assertIn("if ($request_method != GET) { return 405; }", block)
+                self.assertIn("auth_request /_device;", block, "only paired devices")
+                self.assertIn('proxy_set_header X-Real-IP "";', block, "a device outside cannot pass for one at home")
+                self.assertIn("proxy_set_header X-Fieldmap-Fingerprint $ssl_client_fingerprint;", block)
+                self.assertIn("proxy_pass http://unix:/run/fieldmap-voice/voice.sock;", block)
+                self.assertEqual("Upgrade $http_upgrade" in block, match.endswith("talk"), "the WebSocket only where it is")
+            self.assertIn("location /mapvoice/ { return 404; }", conf, "the Devices page's switch is not among them")
+
     def test_the_gateway_serves_the_routing_files_and_nothing_else_of_their_folder(self):
         for prefix in ("/maps/", "/"):
             conf = self.rs.gateway_conf(prefix, "http://127.0.0.1:8080/", "8443", True)

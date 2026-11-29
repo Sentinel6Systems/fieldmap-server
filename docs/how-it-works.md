@@ -232,3 +232,37 @@ choice per scale in the print tool.
 - Back up `data/share/` if the shared markers matter.
 - Tests: `python3 -m unittest tools/test_share_server.py`. Tested with curl against the web server and the gateway
   in containers, not yet under systemd on a real server.
+
+## Push-to-talk
+
+- **A relay, not a phone exchange.** The app encodes the voice as Opus (mono, about 16 kbit/s) and sends the packets
+  over one WebSocket; `tools/voice-server.py` passes them on to the devices that listen, and writes them into an Ogg
+  Opus file. It never decodes sound, so a Raspberry Pi carries many devices, and nothing has to be downloaded or
+  compiled. Python's standard library, like the sharing service.
+- **No new port, no UDP.** The WebSocket goes over the same web server at home (`/mapvoice/`) and the same gateway
+  from outside as everything else, so it works through the server's firewall and through either remote connectivity
+  method (port forwarding or NetBird, which lets only the gateway's port in). WebRTC or Mumble would each need ports
+  of their own (UDP, or a TURN relay), another set of firewall and NetBird rules, and, for Mumble, a second set of
+  accounts and certificates beside the paired devices'.
+- **Like a radio.** One person talks at a time to everybody, and to each person; whoever asks while the floor is
+  taken is told who has it. A transmission ends after 60 seconds, or 2 seconds after its last packet (a stalled
+  network). A device cannot send sound faster than it speaks.
+- **Its own service**, `fieldmap-voice.service`, shut in like the sharing service: it may write only `data/voice/`,
+  cannot read `data/remote/` or `data/share/`, talks to nothing but this machine, and has a ceiling on its memory.
+  A slow device gets its own queue and loses its own sound; it never holds up the others.
+- **Recordings**, kept for a week (and at most `VOICE_MAX_MB`), so that a device that was away can play what it
+  missed. Nothing about people goes into the log.
+
+### Security notes and tests
+
+- **There is no sign-in at home**, as for location sharing: while push-to-talk is on, anyone on the local network can
+  talk, listen, and play the recordings. From outside, only paired devices can. Leave it off on a network that
+  strangers can join, and delete the recordings (Devices page) when they should not stay.
+- The gateway checks a device's certificate when the WebSocket opens. The service closes a connection from outside
+  after 10 minutes, at a moment nobody talks on it, so that the check runs again: a removed device, or remote access
+  switched off, ends an open connection within that time (other requests are refused at once).
+- Everything is limited: 100 devices, 4 connections per paired device and 25 per address at home, one transmission a
+  second, packets of at most 1275 bytes and 120 ms, JSON messages of at most 1 kB, no fragments.
+- Tests: `python3 -m unittest tools/test_voice_server.py` (real WebSockets against the service in the test
+  process, the Ogg pages and their checksums, the floor, the limits, the recordings). Recordings were checked with
+  ffmpeg: real Opus packets written by the service decode at the right length.

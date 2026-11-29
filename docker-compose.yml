@@ -42,6 +42,8 @@ services:
       - ./data/remote/run:/run/fieldmap-remote
       # The sharing service's socket (scripts/remote.sh), served as /mapshare/.
       - ./data/share/run:/run/fieldmap-share
+      # The push-to-talk service's socket (scripts/remote.sh), served as /mapvoice/.
+      - ./data/voice/run:/run/fieldmap-voice
 
   # Lines along roads and trails for the map in the browser (brouter/): the same engine and
   # profiles as the app, on the routing data. Reached only through the web front (/routing/route).
@@ -79,6 +81,7 @@ services:
       - ./data/remote/gateway/nginx:/etc/nginx/conf.d:ro
       - ./data/remote/run:/run/fieldmap-remote
       - ./data/share/run:/run/fieldmap-share
+      - ./data/voice/run:/run/fieldmap-voice
       - ./data/routing:/usr/share/nginx/routing:ro
 
   # NetBird (netbird.io), the other way in for paired devices, for a box whose router cannot

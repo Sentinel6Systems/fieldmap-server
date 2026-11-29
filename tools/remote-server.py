@@ -23,7 +23,8 @@ How it works:
     certificate is still on the list (`GET /check`). Removing a phone locks it out at once.
     Behind that check the gateway serves the maps, the app's routing data and the route
     service (routing_locations()), and passes the few addresses of live sharing on to its own
-    service (tools/share-server.py, see share_locations()).
+    service (tools/share-server.py, see share_locations()), and those of push-to-talk to its own
+    (tools/voice-server.py, see voice_locations()).
   * Reaching the gateway: every few minutes this service asks the home router to forward an
     outside port to it (UPnP or NAT-PMP, tools/portmap.py) and notes the box's IPv6
     addresses. The app learns these addresses whenever it is home, from `GET /info`.
@@ -287,6 +288,44 @@ def share_locations():
 """
 
 
+# Push-to-talk (tools/voice-server.py), at /mapvoice/ as on the box's own web server: its state,
+# the WebSocket the voice goes over, and the recordings; never its admin part. The device check
+# runs when the WebSocket opens; the service closes one from outside at an idle moment every few
+# minutes, so that it runs again (see CHECK_AGAIN there).
+VOICE_PATHS = (("= /mapvoice/info", ""), ("= /mapvoice/clips", ""), ('~ "^/mapvoice/clips/[0-9a-f]{32}$"', ""),
+               ("= /mapvoice/talk", """        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_send_timeout 90;
+"""))
+
+
+def voice_locations():
+    """The gateway's part for push-to-talk: GET only (the WebSocket starts with one), for paired
+    devices only, told which certificate asks."""
+    out = ""
+    for match, extra in VOICE_PATHS:
+        out += f"""    location {match} {{
+        if ($request_method != GET) {{ return 405; }}
+        auth_request /_device;
+        limit_req zone=fieldmap_req burst=400 nodelay;
+        limit_req zone=fieldmap_share burst=40 nodelay;
+        limit_req_status 429;
+        client_max_body_size 1k;
+        rewrite ^/mapvoice(/.*)$ $1 break;
+        proxy_pass http://unix:/run/fieldmap-voice/voice.sock;
+        proxy_set_header X-Real-IP "";
+        proxy_set_header X-Fieldmap-Fingerprint $ssl_client_fingerprint;
+        proxy_read_timeout {90 if extra else 15};
+{extra}        error_page 502 504 = @no_voice;
+    }}
+"""
+    return out + """    location /mapvoice/ { return 404; }
+    location @no_voice { return 404; }
+"""
+
+
 # The app's routing data (scripts/build-routing.sh), at /routing/ as on the box's own web server:
 # the index and BRouter's files, read from data/routing (mounted into the gateway's container),
 # the route service (route_locations()), and nothing else of that folder.
@@ -442,6 +481,7 @@ server {{
     }}
 
 {share_locations()}
+{voice_locations()}
 {routing_locations(router)}
 {nothing_else}}}
 """

@@ -70,7 +70,7 @@ sudo FIELDMAP_NGINX_DIR=/etc/nginx/fieldmap.d \
 | Setting | What it is |
 |---|---|
 | `FIELDMAP_NGINX_DIR` | Needed. Where the nginx snippets (`pi/nginx/*.conf`, location blocks) go: a folder that the server block for port 80 includes, `include /etc/nginx/fieldmap.d/*.conf;` **inside** `server { }`. Not `/etc/nginx/conf.d` on Debian: that one is included at http level, where location blocks fail. If `nginx -t` fails, the snippets are put back as they were and the script stops. |
-| `FIELDMAP_DATA` | The data folder, outside the repository (on a disk of its own, for example): the `.mbtiles` files and the services' folders `wmm/`, `remote/`, `share/`, `app/`, `routing/`. Every container and service reads it directly (a symbolic link at `data/` would not work inside the containers). The services start only once it is mounted (`RequiresMountsFor`). Default: `data/` in the repository. |
+| `FIELDMAP_DATA` | The data folder, outside the repository (on a disk of its own, for example): the `.mbtiles` files and the services' folders `wmm/`, `remote/`, `share/`, `voice/`, `app/`, `routing/`. Every container and service reads it directly (a symbolic link at `data/` would not work inside the containers). The services start only once it is mounted (`RequiresMountsFor`). Default: `data/` in the repository. |
 | `FIELDMAP_PORTS_FILE` | For a machine whose own firewall drops everything from outside: what remote access needs from outside, now, one line each, rewritten when it changes (see [Firewall](../docs/reference.md#firewall)): `wan tcp <port>` (the gateway, while the router's port is the way in: from anywhere, on any interface but a Wi-Fi hotspot's) and `iface nb-fieldmap tcp <port>` (the gateway, while NetBird is the way in: on NetBird's interface only). Comments only: nothing. |
 | `FIELDMAP_SERVER_NAME` | The host name of that server block, for the checks at the end (default `127.0.0.1`). |
 | `FIELDMAP_USER` | The user the services run as. With `FIELDMAP_DATA` the default is a system user `fieldmap`, made by the script; otherwise the owner of the repository. |
@@ -83,7 +83,7 @@ script installs what is missing: Docker (Debian's `docker.io`, with `docker-comp
 Ubuntu, and `docker-buildx`; `pi/docker/daemon.json` is written before Docker's first start, so Docker never makes a
 network or firewall rules of its own) and Node.js (`nodejs`, `npm`; 18 or newer) to build the map. It needs these ports
 on 127.0.0.1 and stops if something else has one: 8080 (tile server), 8091 (magnetic model), 8092 (remote access), 8093
-(location sharing) and 17777 (route service). It never asks anything and never reboots; it ends with checks through
+(location sharing), 8094 (push-to-talk) and 17777 (route service). It never asks anything and never reboots; it ends with checks through
 nginx and a list of what it changed. A second run changes nothing and restarts nothing that did not change. It exits
 with an error and says why when something fails. (`scripts/install-pi.sh`, its old name, still runs it.)
 
@@ -111,7 +111,7 @@ see [Tile addresses](../docs/reference.md#tile-addresses-for-tak-and-other-apps)
 6. **nginx.** `pi/nginx/maps-nginx.conf`, `mapprinter-nginx.conf`, `routing-nginx.conf` and `mapadmin-nginx.conf`
    (`/mapadmin/`) into `FIELDMAP_NGINX_DIR`, then `nginx -t` and a reload.
 7. **Remote access** for the Fieldmap app (see [Remote access](../docs/user-guide.md#remote-access)): `scripts/remote.sh setup`
-   adds `pi/nginx/mapremote-nginx.conf`, the `fieldmap-remote` and `fieldmap-share` services, the gateway container, and a
+   adds `pi/nginx/mapremote-nginx.conf`, the `fieldmap-remote`, `fieldmap-share` and `fieldmap-voice` services, the gateway container, and a
    firewall table of its own (`fieldmap_guard`). `sudo REMOTE=no ./scripts/install-nginx.sh` leaves remote access out,
    and still puts up the firewall (see [Firewall](../docs/reference.md#firewall)). If strangers could join the network
    while pairing is open (an open hotspot), set `REMOTE_PIN` in `.env`.

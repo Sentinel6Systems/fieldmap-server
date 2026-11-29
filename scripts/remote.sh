@@ -25,7 +25,8 @@
 #   2. starts the service that pairs phones and keeps the router's port open
 #      (fieldmap-remote, a systemd service): the Devices page at /phones/, and /mapremote/ for the app;
 #   3. starts the service for live sharing (fieldmap-share, tools/share-server.py; /mapshare/
-#      for the app), which takes and gives nothing until it is switched on on the Devices page;
+#      for the app), which takes and gives nothing until it is switched on on the Devices page,
+#      and the one for push-to-talk (fieldmap-voice, tools/voice-server.py; /mapvoice/), the same;
 #   4. starts the gateway, an nginx container that demands a certificate this box issued and
 #      serves only what the app needs, and updates it every week (fieldmap-remote-update);
 #   5. puts a firewall on the box itself that lets nothing in from outside the local network and
@@ -44,6 +45,7 @@
 #   REMOTE_DIRECT=off      do not ask the router to open a port
 #   REMOTE_FIREWALL=off    no firewall on the box
 #   REMOTE_FIREWALL_ALLOW  ports open from outside besides the gateway (none by default; 22 for SSH)
+#   VOICE_MAX_MB           the most push-to-talk recordings take on the disk together (256)
 #   NETBIRD_IMAGE          NetBird's container image (default: the version the compose file names)
 #   REMOTE_RELAY=tailscale also make the gateway reachable through Tailscale Funnel (needs the box
 #                          signed in to a Tailscale account: sudo tailscale up)
@@ -74,7 +76,7 @@ SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO=sudo
 as_user() { local user="$1"; shift; if [ "$(id -un)" = "$user" ]; then "$@"; else sudo -u "$user" "$@"; fi; }
 as_owner() { as_user "$OWNER" "$@"; }
 # Where the Python tools find their folders in it.
-DIRS=(REMOTE_DIR="$DATA/remote" SHARE_DIR="$DATA/share" APP_DIR="$DATA/app")
+DIRS=(REMOTE_DIR="$DATA/remote" SHARE_DIR="$DATA/share" VOICE_DIR="$DATA/voice" APP_DIR="$DATA/app")
 NGINX_DIR="$(setting FIELDMAP_NGINX_DIR /etc/nginx/conf.d)"
 
 # What this run changed, for install-nginx.sh's summary (FIELDMAP_CHANGES: a file it reads).
@@ -94,6 +96,7 @@ stamp_save() { $SUDO mkdir -p "$STATE" && echo "$2" | $SUDO tee "$STATE/$1" >/de
 REMOTE_PORT="$(setting REMOTE_PORT "")"
 SERVICE_PORT="$(setting REMOTE_SERVICE_PORT 8092)"
 SHARE_PORT="$(setting SHARE_SERVICE_PORT 8093)"
+VOICE_PORT="$(setting VOICE_SERVICE_PORT 8094)"
 RELAY="$(setting REMOTE_RELAY "")"
 # Beside the machine's own nginx (install-nginx.sh copied this file here): the tile server is on
 # this machine's port 8080, the web server shows it at /maps/, and the gateway shares the
@@ -103,11 +106,13 @@ if [ -f docker-compose.pi.yml ]; then
     INIT=(--prefix /maps/ --upstream http://127.0.0.1:8080/ --listen "$REMOTE_PORT" --ipv6 --router http://127.0.0.1:17777)
     LOCAL="http://127.0.0.1/mapremote/info"
     LOCAL_SHARE="http://127.0.0.1/mapshare/info"
+    LOCAL_VOICE="http://127.0.0.1/mapvoice/info"
 else
     PI=no; COMPOSE=(docker compose)
     INIT=(--prefix / --upstream http://tileserver:8080/ --listen 8443 --router http://fieldmap-brouter:17777)
     LOCAL="http://127.0.0.1:$(setting WEB_PORT 80)/mapremote/info"
     LOCAL_SHARE="http://127.0.0.1:$(setting WEB_PORT 80)/mapshare/info"
+    LOCAL_VOICE="http://127.0.0.1:$(setting WEB_PORT 80)/mapvoice/info"
 fi
 # Published on every address of this machine, IPv4 and IPv6; with only a relay, on this machine alone.
 export REMOTE_PUBLISH="$REMOTE_PORT"
@@ -182,6 +187,14 @@ share-serve)
     exec python3 tools/share-server.py serve
     ;;
 
+voice-serve)
+    # What the systemd service for push-to-talk runs. It gets the box's code, the size of its
+    # recordings, and nothing else.
+    export REMOTE_PIN="$(setting REMOTE_PIN "")" VOICE_MAX_MB="$(setting VOICE_MAX_MB 256)" "${DIRS[@]}"
+    if [ "$PI" = yes ]; then exec python3 tools/voice-server.py serve --port "$VOICE_PORT"; fi
+    exec python3 tools/voice-server.py serve
+    ;;
+
 setup)
     for tool in python3 openssl docker curl; do
         command -v "$tool" >/dev/null || { echo "Error: $tool is not installed." >&2; exit 1; }
@@ -235,16 +248,22 @@ for _ in range(200):
     install_unit fieldmap-remote.service
     # Its folder belongs to the user it runs as (Docker makes a mounted folder that is missing,
     # as root: give that back).
-    as_owner mkdir -p "$DATA/share/run"
-    if [ -n "$(find "$DATA/share" ! -user "$OWNER" -print -quit 2>/dev/null)" ]; then $SUDO chown -R "$OWNER" "$DATA/share"; changed "owner of $DATA/share"; fi
+    for dir in share voice; do
+        as_owner mkdir -p "$DATA/$dir/run"
+        if [ -n "$(find "$DATA/$dir" ! -user "$OWNER" -print -quit 2>/dev/null)" ]; then $SUDO chown -R "$OWNER" "$DATA/$dir"; changed "owner of $DATA/$dir"; fi
+    done
     install_unit fieldmap-share.service
+    install_unit fieldmap-voice.service
     if [ "$UNITS_CHANGED" = yes ]; then $SUDO systemctl daemon-reload; fi
-    $SUDO systemctl enable -q fieldmap-remote fieldmap-share
+    $SUDO systemctl enable -q fieldmap-remote fieldmap-share fieldmap-voice
     restart_if_changed fieldmap-remote scripts/remote.sh tools/remote-server.py tools/portmap.py tools/netbird_isolation.py
     echo "== The service for live sharing between the apps"
     # Remote access does not depend on it: if it does not start, the rest is still set up.
     restart_if_changed fieldmap-share scripts/remote.sh tools/share-server.py ||
         echo "WARNING: the sharing service did not start. See: journalctl -u fieldmap-share" >&2
+    echo "== The service for push-to-talk between the apps"
+    restart_if_changed fieldmap-voice scripts/remote.sh tools/voice-server.py ||
+        echo "WARNING: the push-to-talk service did not start. See: journalctl -u fieldmap-voice" >&2
 
     echo "== The gateway"
     # It serves the app's routing data too (scripts/build-routing.sh): the folder belongs to the
@@ -260,7 +279,7 @@ for _ in range(200):
     fi
     if [ "$PI" = yes ]; then
         snippets="$(mktemp -d)"
-        sed -e "s#127.0.0.1:8092#127.0.0.1:$SERVICE_PORT#" -e "s#127.0.0.1:8093#127.0.0.1:$SHARE_PORT#" pi/nginx/mapremote-nginx.conf > "$snippets/mapremote-nginx.conf"
+        sed -e "s#127.0.0.1:8092#127.0.0.1:$SERVICE_PORT#" -e "s#127.0.0.1:8093#127.0.0.1:$SHARE_PORT#" -e "s#127.0.0.1:8094#127.0.0.1:$VOICE_PORT#" pi/nginx/mapremote-nginx.conf > "$snippets/mapremote-nginx.conf"
         $SUDO env FIELDMAP_CHANGES="${FIELDMAP_CHANGES:-}" ./scripts/nginx-snippets.sh "$snippets" "$NGINX_DIR" || { rm -rf "$snippets"; exit 1; }
         rm -rf "$snippets"
     fi
@@ -298,6 +317,10 @@ for _ in range(200):
         echo "WARNING: $LOCAL_SHARE does not answer, so phones cannot share positions and markers yet." >&2
         echo "         See: journalctl -u fieldmap-share" >&2
     fi
+    if ! curl -fs -m 5 "$LOCAL_VOICE" | grep -q '"enabled"'; then
+        echo "WARNING: $LOCAL_VOICE does not answer, so devices cannot use push-to-talk yet." >&2
+        echo "         See: journalctl -u fieldmap-voice" >&2
+    fi
     code="$(curl -sk -m 5 -o /dev/null -w '%{http_code}' "https://127.0.0.1:$REMOTE_PORT/" || true)"
     if [ "$code" = 400 ]; then echo "The gateway is up and turns away a visitor without a certificate."
     else echo "WARNING: the gateway on port $REMOTE_PORT answered '$code' to a visitor without a certificate (expected 400). See: docker logs fieldmap-remote" >&2; fi
@@ -327,13 +350,16 @@ for _ in range(200):
         echo "click Enable in step 3. Pairing mode then starts for 10 minutes: in the Fieldmap app, tap Menu > Server > Pair Device."
     fi
     echo "Location sharing and messages are enabled separately under Admin > Devices, step 2 (disabled by default)."
+    echo "Push-to-talk too, in its own section on the same page (disabled by default)."
     ;;
 
 status)
     server status
     as_owner env "${DIRS[@]}" python3 tools/share-server.py status
+    as_owner env "${DIRS[@]}" python3 tools/voice-server.py status
     echo "Service:        $(systemctl is-active fieldmap-remote 2>/dev/null || true)"
     echo "Share service:  $(systemctl is-active fieldmap-share 2>/dev/null || true)"
+    echo "Voice service:  $(systemctl is-active fieldmap-voice 2>/dev/null || true)"
     echo "Gateway:        $(docker inspect -f '{{.State.Status}}' fieldmap-remote 2>/dev/null || echo 'not started')"
     echo "NetBird client: $(docker inspect -f '{{.State.Status}}' fieldmap-netbird 2>/dev/null | grep . || echo 'not on this box')"
     echo "Firewall:       $(systemctl is-active fieldmap-firewall.timer 2>/dev/null | sed 's/^active$/on/;s/^inactive$/off/' || true)"
@@ -431,11 +457,11 @@ off)
     as_owner rm -f "$DATA/remote/address"
     "${COMPOSE[@]}" --profile remote stop remote >/dev/null 2>&1 || true
     netbird_stop                    # NetBird, the other way in, goes with the gateway
-    $SUDO systemctl disable -q --now fieldmap-remote fieldmap-share fieldmap-remote-update.timer fieldmap-remote-apply.path fieldmap-netbird.path 2>/dev/null || true
+    $SUDO systemctl disable -q --now fieldmap-remote fieldmap-share fieldmap-voice fieldmap-remote-update.timer fieldmap-remote-apply.path fieldmap-netbird.path 2>/dev/null || true
     as_owner mkdir -p "$DATA/remote/run" && as_owner touch "$DATA/remote/run/no-remote"   # no Devices tab, no gateway port
     # The firewall stays: with no gateway, nothing from outside gets in or gets an answer.
     $SUDO ./scripts/firewall.sh install
-    echo "Remote access is removed: the gateway and the services (location sharing too) are stopped."
+    echo "Remote access is removed: the gateway and the services (location sharing and push-to-talk too) are stopped."
     echo "The router releases its port within two hours. Paired devices stay on the list:"
     echo "'./scripts/remote.sh setup' lets them in again."
     ;;

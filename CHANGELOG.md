@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Push-to-talk.** A new service, `fieldmap-voice` (`tools/voice-server.py`), lets the Fieldmap app's devices talk
+  like radios: to everybody or to one person, one person at a time, Opus over a WebSocket at `/mapvoice/` on the
+  web server and through the gateway (no new port). Each transmission is kept for a week as an Ogg Opus file
+  (`VOICE_MAX_MB`, 256). Disabled until enabled under **Admin** › **Devices** › **Push-to-Talk**. The app's side is
+  in `docs/push-to-talk.md`; the app does not use it yet. Run the installer (or `./scripts/remote.sh setup`) again.
+
 - **Map Builder: installed layers.** A layer file copied into `data/` by hand (for example a larger region built
   on another machine), or built from the command line, is now listed as built outside the Map Builder instead of
   with the regions of the earlier build it replaced.

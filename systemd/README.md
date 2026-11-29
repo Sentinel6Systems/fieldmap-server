@@ -48,7 +48,8 @@ To make the page ask for a code, set `ADMIN_PIN=<code>` in `.env` and restart th
 
 `./scripts/remote.sh setup` (run by the installers) installs these with this folder and its owner filled in:
 `fieldmap-remote.service` (pairing, the list of paired devices, the router's port), `fieldmap-share.service` (positions and
-markers shared between devices; it may write only `data/share/`), `fieldmap-firewall.timer` (the server's
+markers shared between devices; it may write only `data/share/`), `fieldmap-voice.service` (push-to-talk between
+devices; it may write only `data/voice/`), `fieldmap-firewall.timer` (the server's
 own firewall, refreshed every five minutes; installed by every install, also without remote access, through
 `scripts/firewall.sh install`; `fieldmap-firewall.service` also runs once before Docker at every start),
 `fieldmap-remote-update.timer` (once a week, keeps the gateway, and NetBird's client where it runs, on the pinned images of the compose file) and

@@ -57,6 +57,7 @@ services:
       - ${FIELDMAP_DATA:-./data}/remote/gateway/nginx:/etc/nginx/conf.d:ro
       - ${FIELDMAP_DATA:-./data}/remote/run:/run/fieldmap-remote
       - ${FIELDMAP_DATA:-./data}/share/run:/run/fieldmap-share
+      - ${FIELDMAP_DATA:-./data}/voice/run:/run/fieldmap-voice
       - ${FIELDMAP_DATA:-./data}/routing:/usr/share/nginx/routing:ro
 
   # NetBird (netbird.io), the other way in for paired devices, for a box whose router cannot

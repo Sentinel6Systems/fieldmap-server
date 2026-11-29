@@ -239,10 +239,10 @@ if [ -n "$(find data/admin -maxdepth 0 ! -user "$OWNER" 2>/dev/null)" ]; then
     $SUDO chown -R "$OWNER" data/admin
     changed "data/admin given back to $OWNER"
 fi
-# The web front mounts the folders of the remote access service and of the sharing service
-# (scripts/remote.sh); made here so that they belong to $OWNER and not to root, as Docker
-# would make them.
-mkdir -p data/remote/run data/share/run
+# The web front mounts the folders of the remote access service, of the sharing service and of
+# push-to-talk (scripts/remote.sh); made here so that they belong to $OWNER and not to root, as
+# Docker would make them.
+mkdir -p data/remote/run data/share/run data/voice/run
 
 echo "== Tile server, map and route service"
 ./scripts/mem-limit.sh
@@ -363,6 +363,7 @@ if [ "$REMOTE" = yes ]; then
     check "$WEB/phones/" 200 "Devices page"
     check "$WEB/mapremote/info" 200 "pairing, for the app"
     check "$WEB/mapshare/info" 200 "location sharing"
+    check "$WEB/mapvoice/info" 200 "push-to-talk"
 fi
 
 ADDRESS="$(hostname -I 2>/dev/null | cut -d' ' -f1)"

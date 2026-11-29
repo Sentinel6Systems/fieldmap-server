@@ -5,7 +5,8 @@
                           owner takes them: 1. get the app; 2. location sharing and messages (another
                           service, tools/share-server.py, asked beside this page at /mapshare/admin);
                           3. remote connectivity, its switch and pairing (optional: only for use away
-                          from the box's network); 4. the paired devices;
+                          from the box's network); 4. the paired devices; and, not a numbered step,
+                          push-to-talk (another service, tools/voice-server.py, at /mapvoice/admin);
      /phones/remote.html  Admin, Remote access: how devices come in from outside, once remote
                           connectivity is switched on: the way in (the port on the router, or NetBird
                           for a box whose router cannot open a port: one at a time), whether devices
@@ -275,6 +276,23 @@
     <h2>Paired Devices</h2>
     <div id="phones"></div>
   </section>
+
+  <section class="card" id="voice-card" data-for="devices" hidden>
+    <div class="switch">
+      <h2>Push-to-Talk <span class="opt">Optional</span></h2>
+      <span class="state" id="voice-state"></span>
+      <button id="voice-toggle" type="button"></button>
+    </div>
+    <p>Devices talk to each other like radios: to everyone, or to one person. One person talks at a time.</p>
+    <p class="quiet" id="voice-text"></p>
+    <div id="voice-now" hidden>
+      <h3>Connected Devices</h3>
+      <div id="talkers"></div>
+    </div>
+    <h3>Recordings</h3>
+    <p class="quiet" id="voice-clips"></p>
+    <div class="row"><button id="voice-delete" type="button" class="danger">Delete All Recordings</button></div>
+  </section>
 </main>
 
 <script>
@@ -293,6 +311,7 @@
   const local = (r) => r.at && r.atText ? r.text.replace(r.atText, when(r.at)) : r.text;
   const ago = (seconds) => seconds < 60 ? `${seconds} seconds ago` : `${Math.floor(seconds / 60)} minutes ago`;
   const SHARE = "../mapshare/admin";    // the sharing service, beside this page on the box's web server
+  const VOICE = "../mapvoice/admin";    // push-to-talk, the same
   let busy = false;
   let addressEdited = false;
   let managementEdited = false;
@@ -441,6 +460,7 @@
       return row;
     }) : [Object.assign(document.createElement("p"), { className: "quiet", textContent: "No paired devices." })]));
     showSharing();
+    showVoice();
   }
 
   // Sharing between the devices: its own switch, and who is sharing right now (names, no places).
@@ -474,6 +494,38 @@
       `They pick it up when they connect to the server. Key created: ${when(share.mesh && share.mesh.made)}`;
   }
 
+  // Push-to-talk: its own switch, who is connected (names, no places), and the recordings.
+  // A box whose push-to-talk service is not there has no such card.
+  const size = (bytes) => bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+  async function showVoice() {
+    let voice;
+    try { voice = await call(VOICE); } catch { voice = null; }
+    if (busy) return;
+    $("voice-card").hidden = !voice || voice.service !== "fieldmap-voice";
+    if ($("voice-card").hidden) return;
+    if (voice.pin) $("code-card").hidden = false;
+    const on = voice.enabled;
+    $("voice-state").textContent = on ? "Enabled" : "Disabled";
+    $("voice-state").className = "state" + (on ? " on" : "");
+    $("voice-toggle").textContent = on ? "Disable" : "Enable";
+    $("voice-toggle").className = on ? "danger" : "primary";
+    $("voice-text").textContent = on
+      ? "Enabled for devices on the local network and paired remote devices, in the Fieldmap app."
+      : "Disabled: devices cannot talk, or play recordings. Recordings are kept.";
+    $("voice-now").hidden = !on;
+    $("talkers").replaceChildren(...(voice.people.length ? voice.people.map((p) => {
+      const row = document.createElement("div");
+      row.className = "phone";
+      row.innerHTML = "<div><b></b><small></small></div>";
+      row.querySelector("b").textContent = p.name;
+      row.querySelector("small").textContent = (p.talking ? "Talking · " : "") + (p.outside ? "Remote" : "Local");
+      return row;
+    }) : [Object.assign(document.createElement("p"), { className: "quiet", textContent: "No connected devices." })]));
+    $("voice-clips").textContent = `Each transmission is recorded so that users can play what they missed. Recordings are deleted after ` +
+      `${voice.keepDays} days, or earlier when they take more than ${size(voice.maxBytes)}. Stored now: ${voice.clips} (${size(voice.bytes)}).`;
+    $("voice-delete").disabled = !voice.clips;
+  }
+
   $("toggle").onclick = () => {
     const on = $("state").textContent === "Enabled";
     if (on && !confirm("Disable remote connectivity? Paired devices can then connect on the local network only.")) return;
@@ -483,6 +535,14 @@
     const on = $("share-state").textContent === "Enabled";
     if (on && !confirm("Disable location sharing and messages for all devices? Shared markers are kept.")) return;
     act(SHARE, { on: !on });
+  };
+  $("voice-toggle").onclick = () => {
+    const on = $("voice-state").textContent === "Enabled";
+    if (on && !confirm("Disable push-to-talk for all devices? Recordings are kept.")) return;
+    act(VOICE, { on: !on });
+  };
+  $("voice-delete").onclick = () => {
+    if (confirm("Delete all push-to-talk recordings from the server? This cannot be undone.")) act(VOICE, { deleteClips: true });
   };
   $("mesh-new").onclick = () => {
     if (!confirm("Create a new channel key? Use this when a radio is lost. Each device must connect to the server once to pick up the new key; until then it cannot share over the mesh.")) return;

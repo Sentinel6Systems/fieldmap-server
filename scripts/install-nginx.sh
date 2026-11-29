@@ -19,7 +19,7 @@
 #                               INSIDE the server block for port 80 (not Debian's /etc/nginx/conf.d,
 #                               which is included at http level)
 #   FIELDMAP_DATA=/path         the data folder (the .mbtiles files, and the services' folders
-#                               wmm/ remote/ share/ app/ routing/), outside this repository;
+#                               wmm/ remote/ share/ voice/ app/ routing/), outside this repository;
 #                               default data/ in it. Every container and service reads it directly.
 #   FIELDMAP_PORTS_FILE=/path   a file for this machine's own firewall, which this one cannot open:
 #                               what remote access needs from outside, now (scripts/firewall.sh)
@@ -127,7 +127,7 @@ owner="$(stat -c %U "$DATA")"; id "$owner" >/dev/null 2>&1 || owner=root
 as_user "$owner" ./scripts/data-placeholders.sh
 [ "$(ls "$DATA")" = "$before" ] || changed "placeholder files in $DATA"
 # The services' folders belong to the user they run as. NetBird's container keeps its own (root's) files.
-for dir in wmm remote share app; do
+for dir in wmm remote share voice app; do
     [ -d "$DATA/$dir" ] || { install -d -o "$SVC_USER" -g "$(id -gn "$SVC_USER")" "$DATA/$dir"; changed "made $DATA/$dir"; }
     if [ -n "$(find "$DATA/$dir" ! -user "$SVC_USER" \( ! -path "$DATA/remote/netbird/*" -o ! -user root \) -print -quit)" ]; then
         find "$DATA/$dir" ! -user "$SVC_USER" \( ! -path "$DATA/remote/netbird/*" -o ! -user root \) -exec chown "$SVC_USER": {} +
@@ -145,14 +145,15 @@ ours() {
         8091) systemctl is-active -q fieldmap-wmm ;;
         8092) systemctl is-active -q fieldmap-remote ;;
         8093) systemctl is-active -q fieldmap-share ;;
+        8094) systemctl is-active -q fieldmap-voice ;;
     esac
 }
-for port in 8080 8091 8092 8093 17777; do
+for port in 8080 8091 8092 8093 8094 17777; do
     if echo "$listening" | grep -q ":$port\$" && ! ours "$port"; then
-        die "port $port on this machine is taken by: $(ss -Hltnp "sport = :$port" | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2). fieldmap-server needs 8080, 8091, 8092, 8093 and 17777 on 127.0.0.1."
+        die "port $port on this machine is taken by: $(ss -Hltnp "sport = :$port" | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2). fieldmap-server needs 8080, 8091, 8092, 8093, 8094 and 17777 on 127.0.0.1."
     fi
 done
-echo "Free, or fieldmap-server's own: 8080 (tile server), 8091 (magnetic model), 8092 (remote access), 8093 (sharing), 17777 (routes)."
+echo "Free, or fieldmap-server's own: 8080 (tile server), 8091 (magnetic model), 8092 (remote access), 8093 (sharing), 8094 (push-to-talk), 17777 (routes)."
 
 echo "== Docker"
 # Docker's settings before Docker itself: no network of its own, no firewall rules (the containers
@@ -446,6 +447,7 @@ if [ "${REMOTE:-yes}" = yes ]; then
     check /phones/ 200 "Devices page"
     check /mapremote/info 200 "pairing, for the app"
     check /mapshare/info 200 "location sharing"
+    check /mapvoice/info 200 "push-to-talk"
 fi
 
 echo

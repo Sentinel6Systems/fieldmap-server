@@ -1,0 +1,211 @@
+# Push-to-talk: the app's side
+
+This is the contract between the server (`tools/voice-server.py`) and the Fieldmap Android app for push-to-talk
+voice. It is version 1. The server is the reference: where this text and the server differ, the server's tests
+(`tools/test_voice_server.py`) decide.
+
+## In short
+
+- One WebSocket per device, at `/mapvoice/talk`. JSON text messages for control, binary messages for sound.
+- Sound is Opus, mono. The app encodes and decodes; the server never decodes, it only passes packets on and
+  records them.
+- Two ways to talk: to everybody on the server (`"*"`), or to one person (their `uid`), as with messages.
+- One person talks at a time: on `"*"`, and to each person. Whoever asks while the floor is taken is told who has it.
+- Every transmission of 0.3 s or more is kept on the server for 7 days as an Ogg Opus file. The app lists and
+  plays them over plain HTTP.
+- Off by default. The owner switches it on under **Admin > Devices > Push-to-Talk**. `GET /mapvoice/info` tells the
+  app whether it is on.
+
+## Where
+
+The same addresses as live sharing, with `/mapvoice/` in place of `/mapshare/`:
+
+| Network | Base address | Who the server takes the device for |
+|---|---|---|
+| The server's local network | `http://<server>/mapvoice/` (on a Raspberry Pi install: the same) | its address (local addresses only) |
+| Outside, through the gateway (router port or NetBird) | `https://<gateway>/mapvoice/`, with the device's paired certificate | its certificate |
+
+Nothing else is needed: no new port, no sign-in. From outside, only paired devices get in (the gateway checks the
+certificate when the WebSocket opens). The gateway serves HTTP/1.1 and HTTP/2; a WebSocket needs HTTP/1.1, which
+OkHttp uses for WebSockets by itself.
+
+## HTTP
+
+| Request | Answer |
+|---|---|
+| `GET /mapvoice/info` | `{"version": 1, "enabled": true, "maxTalk": 60, "codec": {...}, "keepDays": 7}`, also while off |
+| `GET /mapvoice/talk` | the WebSocket (below); `503 {"enabled": false}` while off |
+| `GET /mapvoice/clips?for=<uid>[,<uid>...][&since=<seq>]` | the recordings to everybody, to these devices, and from them, after `seq` |
+| `GET /mapvoice/clips/<id>` | one recording, `audio/ogg` (Ogg Opus) |
+
+`/mapvoice/admin` is for the Devices page and is refused from outside.
+
+Errors are JSON, `{"error": "<plain words>"}`, with these statuses: 400 (bad request), 403 (not a local or
+paired device), 404, 405, 426 (not a WebSocket request), 429 (too many requests: wait and try again), 503
+(switched off, or full).
+
+### Recordings
+
+```json
+GET /mapvoice/clips?for=test-phone-0001&since=1764300000
+{"seq": 1764300042, "keepDays": 7, "clips": [
+  {"seq": 1764300041, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*",
+   "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 9120}
+]}
+```
+
+- `for`: the device's own uid (up to 8 uids, for a device that also relays for others).
+- `since`: the `seq` of the last answer. Without it, everything still kept. `seq` only grows; keep the highest
+  one seen. A recording that is gone (older than `keepDays`, or the server needed the room) is simply no longer
+  listed, and `GET /clips/<id>` answers 404.
+- `to` is `"*"` or the uid it was for; `time` is the server's clock (UTC) when it started; `ms` its length.
+- The file is a standard Ogg Opus file (RFC 7845): Android's `MediaPlayer` plays it as it is.
+
+## The WebSocket
+
+Open `GET /mapvoice/talk` as a WebSocket (version 13). The server sends a ping every 20 seconds; answer pongs (OkHttp
+does that by itself). The server closes a connection it heard nothing from in 65 seconds.
+
+Rules for frames from the app: each message in one frame (no fragments), masked as every client does. Text: at most
+1024 bytes. Binary: one Opus packet, at most 1275 bytes.
+
+### 1. Say who you are
+
+The first message, within 10 seconds:
+
+```json
+{"type": "hello", "version": 1, "uid": "test-phone-0001", "name": "Alpha"}
+```
+
+`uid` and `name` follow the same rules as for live sharing and messages (uid: 8 to 64 letters, digits or hyphens;
+name: 1 to 24 characters, one line). The server answers:
+
+```json
+{"type": "welcome", "version": 1, "maxTalk": 60, "keepDays": 7,
+ "codec": {"name": "opus", "channels": 1, "sampleRate": 16000, "bitrate": 16000, "frameMs": 40},
+ "people": [{"uid": "test-phone-0001", "name": "Alpha"}, {"uid": "test-phone-0002", "name": "Bravo"}]}
+```
+
+`people` is everybody connected now, the device itself included. Whenever it changes, every device gets:
+
+```json
+{"type": "people", "people": [...]}
+```
+
+A second connection with the same uid replaces the first (the old one is closed with code 4001): after a network
+change, simply connect again.
+
+### 2. Talk
+
+When the user presses the button:
+
+```json
+{"type": "talk", "to": "*"}
+{"type": "talk", "to": "test-phone-0002"}
+```
+
+The answer is one of:
+
+```json
+{"type": "granted", "id": "<32 hex>", "to": "*", "maxTalk": 60}
+{"type": "denied", "to": "*", "reason": "busy", "by": {"uid": "test-phone-0002", "name": "Bravo"}, "text": "Bravo is talking."}
+```
+
+`reason` is one of `busy` (somebody has the floor: `by`), `offline` (that person is not connected), `talking` (this
+device already holds a floor: release it first), `often` (more than about one a second: wait), `bad` (the
+recipient is not a uid). `text` is plain words the app may show as they are.
+
+Who has the floor:
+
+- `"*"`: one device at a time.
+- One person: free unless that person is talking (to anybody) or somebody else is talking to them.
+- A talk to one person may go on while somebody talks to everybody. A device may therefore hear two transmissions at
+  once (see "Listen").
+
+After `granted`, send the sound: one binary message per Opus packet, as they come from the encoder, in real time.
+When the user lets go:
+
+```json
+{"type": "release"}
+```
+
+The server answers when the transmission has ended, for whatever reason:
+
+```json
+{"type": "ended", "id": "<32 hex>", "ms": 4200, "reason": "released", "kept": true}
+```
+
+`reason`: `released`; `time` (`maxTalk` seconds reached: the app should tell the user and stop sending); `silence`
+(no packet for 2 seconds: a stalled network); `gone` (the person it was for left, or the connection was replaced).
+`kept`: whether it was recorded (shorter than 0.3 s, or the server's disk was full: not).
+
+Packets sent without the floor, packets that are not mono Opus, and sound sent faster than real time (more than 2
+seconds ahead of the clock) are dropped without a word.
+
+### 3. Listen
+
+When somebody starts talking to this device or to everybody:
+
+```json
+{"type": "start", "stream": 7, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*", "time": "2026-11-28T17:40:35Z"}
+```
+
+Then binary messages: the first byte is the `stream` number (1 to 255), the rest one Opus packet. Then:
+
+```json
+{"type": "end", "stream": 7, "id": "<32 hex>", "ms": 4200, "reason": "released"}
+```
+
+A device that connects while somebody talks to everybody gets `start` at once and hears the rest.
+
+Two streams at once (one to everybody, one to this device alone): play the one to this device and mute the other,
+which stays in the recordings. A stream whose `end` never comes (the connection broke) is over when the connection
+is.
+
+When a transmission was kept, the devices it concerns (everybody, or the two people) get:
+
+```json
+{"type": "clip", "clip": {"seq": 1764300041, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*", "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 9120}}
+```
+
+the same entry `GET /clips` lists.
+
+### Other messages
+
+- `{"type": "ping"}` is answered with `{"type": "pong"}`, for an app that wants to measure the round trip.
+- Messages of a type the server does not know are ignored, both ways: an app must ignore unknown types and fields
+  too, so that either side can be newer.
+
+### Close codes
+
+| Code | Meaning | What the app does |
+|---|---|---|
+| 1000, 1001 | normal close, or the server is going down | connect again after a few seconds |
+| 1002, 1003, 1007, 1008, 1009 | the app broke a rule (a fragment, not JSON, no hello first, too large, too slow to read) | log it; connect again after a while |
+| 1013 | the server is full, or this device has too many connections | try again in a minute |
+| 4001 | replaced by a newer connection of the same uid | nothing |
+| 4002 | the device check is due (from outside, after 10 minutes, only when nobody talks) | connect again at once |
+| 4003 | push-to-talk was switched off | stop; ask `GET /mapvoice/info` from time to time |
+| 4004 | another protocol version | tell the user that the app or the server needs an update |
+
+## Sound
+
+The server checks only the first byte of each packet (Opus's TOC, RFC 6716 section 3.1): it must be mono, and at
+most 120 ms of sound. Anything Opus allows within that is passed on. What the app should send:
+
+- Opus, mono, 16 kHz input, about 16 kbit/s, 40 ms frames (`codec` in `welcome`). That is about 2 KB a second
+  of sound plus WebSocket and TLS framing, low enough for a weak mobile or mesh-backed link. Longer frames (60 ms)
+  save overhead; shorter ones (20 ms) cut delay. Android's `MediaCodec` has an Opus encoder from Android 10 (API 29)
+  and a decoder from Android 5; on older devices bundle libopus.
+- The recordings assume an encoder delay of 312 samples at 48 kHz (`pre_skip` in the Ogg header), which is what
+  libopus adds. Another encoder may cut a few milliseconds more or less at the start of a played recording.
+- Decode every stream at 48 kHz (Opus's own rate), or at the rate the decoder is set to.
+
+## What the server does not do
+
+- No sign-in beyond the gateway's certificate from outside, as for live sharing: anybody on the server's local network
+  may connect while push-to-talk is on, and may list and play the recordings. The owner switch and the README say so.
+- No end-to-end encryption: the server stores the sound. From outside, the link to the gateway is TLS.
+- No mixing, no transcoding, no sound over the mesh radios (LoRa cannot carry it).
+- A device removed from the list of paired devices, or remote access switched off, can keep a connection that is
+  already open until the next device check (code 4002: at most 10 minutes, at the first moment nobody talks on it).

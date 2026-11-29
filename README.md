@@ -16,6 +16,8 @@ internet.
   in the United States.
 - **The Fieldmap Android app**, installed straight from the server: offline areas, GPS, markers, offline routes,
   track recording, location sharing and messages, also over Meshtastic mesh radios.
+- **Push-to-talk** voice between the app's devices, to everybody or to one person, recorded for a week; disabled
+  until you enable it.
 - **Remote access** for paired devices, through a port on your router or through NetBird, disabled until you enable
   it. The server has its own firewall.
 
@@ -57,6 +59,7 @@ call it as one step) uses `sudo ./scripts/install-nginx.sh` instead (also in [pi
 - [Reference](docs/reference.md): pages and addresses, install options, build scripts and region files, styles,
   data files, tile addresses, firewall, remote access options.
 - [How it works](docs/how-it-works.md): design and security notes, the terrain model, test results.
+- [Push-to-talk for app developers](docs/push-to-talk.md): the WebSocket, the floor, the sound format, the recordings.
 - [Raspberry Pi, and installing beside a machine's own nginx](pi/README.md); [systemd units](systemd/README.md).
 - [Changelog](CHANGELOG.md).
 - The [Fieldmap Android app](https://github.com/Sentinel6Systems/fieldmap-android).

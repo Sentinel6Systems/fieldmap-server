@@ -800,3 +800,16 @@ routes to the route service directly (`fieldmap-brouter:17777`, or `127.0.0.1:17
 The messages are short JSON, with the same ideas as TAK's Cursor on Target (an id, a name, a time, a point,
 course and speed), not CoT itself: TAK clients cannot connect to it.
 
+## Push-to-talk interface
+
+| The app asks | For |
+|---|---|
+| `GET /mapvoice/info` | whether push-to-talk is on, and the sound format |
+| `GET /mapvoice/talk` | the WebSocket: who is connected, the floor (`talk`, `release`), and the sound as Opus packets |
+| `GET /mapvoice/clips?for=<uid>&since=<seq>` | the recordings it may play (to everybody, to it, from it) |
+| `GET /mapvoice/clips/<id>` | one recording, an Ogg Opus file |
+
+The whole contract for the app is in [push-to-talk.md](push-to-talk.md). Recordings are in `data/voice/clips/`,
+kept 7 days and at most `VOICE_MAX_MB` (256) together; the oldest go first. Beside a machine's own nginx the
+service also listens on `127.0.0.1:8094` (`VOICE_SERVICE_PORT`).
+
