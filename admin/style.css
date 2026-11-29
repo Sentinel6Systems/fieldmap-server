@@ -53,6 +53,12 @@ label { font-weight: 600; display: block; margin: 10px 0 4px; }
 #map .region.chosen { fill: var(--sig); stroke: var(--ink); fill-opacity: .65; }
 #map .region.part { fill: url(#hatch); fill-opacity: .7; stroke: var(--sig); }
 #map .region.within { fill: var(--sig); fill-opacity: .4; cursor: default; }
+/* Zoomed in, a real map lies behind the regions (app.js, drawTiles): they are see-through then. */
+#map.has-tiles .region { fill-opacity: 0; }
+#map.has-tiles .region:hover, #map.has-tiles .region.hot { fill-opacity: .12; }
+#map.has-tiles .region.chosen, #map.has-tiles .region.within { fill-opacity: .16; stroke: var(--sig); stroke-width: 2; }
+#map.has-tiles .region.part { fill-opacity: .2; }
+.credit { position: absolute; right: 8px; bottom: 6px; z-index: 1; font-size: 11px; padding: 1px 6px; background: var(--panel); border: 1px solid var(--line); }
 .crumbs { position: absolute; left: 8px; top: 8px; right: 60px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; z-index: 2; }
 .crumbs button { min-height: 34px; padding: 4px 10px; font-size: 14px; }
 .crumbs .here { font-weight: 700; background: var(--panel); border: 1px solid var(--line); padding: 5px 10px; font-size: 14px; }
@@ -69,6 +75,7 @@ label { font-weight: 600; display: block; margin: 10px 0 4px; }
 @media (max-width: 600px) {
   .legend { gap: 10px; font-size: 11px; padding: 3px 6px; right: 8px; justify-content: space-between; }
   .legend li { white-space: nowrap; }
+  .credit { bottom: 34px; }
   .sw { width: 11px; height: 11px; margin-right: 3px; }
   #map { height: 400px; }
   .card { padding: 14px 12px; }

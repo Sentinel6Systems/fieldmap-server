@@ -71,6 +71,7 @@
         <button id="zoom-fit" title="Zoom to Fit" aria-label="Zoom to Fit">⤢</button>
       </div>
       <div class="labels" id="labels" aria-hidden="true"></div>
+      <div class="credit" id="tiles-credit" hidden>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
       <div class="sheet" id="sheet" hidden role="dialog" aria-live="polite"></div>
       <div class="placing" id="placing" hidden>Click the map to set the center of the very high resolution area. <button id="placing-stop">Skip</button></div>
       <div class="hover" id="hover" hidden></div>
@@ -115,7 +116,7 @@
           <button id="detail-place">Select on Map</button>
         </div>
         <p class="quiet" id="detail-where"></p>
-        <p class="helptext" id="h-detail" hidden>Select a size, press <b>Select on Map</b>, then click the map at the center of the area (zoom in first to see town names). The area must be inside a selected US region. Only the hillshade uses the 1-meter data, where it is available; the rest of the area uses 10-meter data.</p>
+        <p class="helptext" id="h-detail" hidden>Select a size, press <b>Select on Map</b>, then click the map at the center of the area (zoom in first: the map then shows roads, towns, and terrain). The area must be inside a selected US region. Only the hillshade uses the 1-meter data, where it is available; the rest of the area uses 10-meter data.</p>
       </div>
       <div class="option">
         <label for="opt-units">Contour Units <button class="help" data-help="h-units" aria-label="Explain">?</button></label>

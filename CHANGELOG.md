@@ -2,6 +2,11 @@
 
 ## Since v1.0.0
 
+- **Map Builder: a real map when zoomed in.** Zoomed in, the region map now shows roads, towns and terrain behind
+  the regions, so that a place (the center of the very high resolution area) is easy to find: the server's own map
+  where it has one, OpenStreetMap's tiles from the Internet elsewhere. Offline with no map of the place, the map
+  is as before.
+
 - **Topo USGS Dark, and no more Topo Light and Topo Dark.** A new style, `topo-usgs-dark`: Topo USGS for use at
   night, with dark paper and light lines and text, made by the same generator. `topo-usgs` and `topo-usgs-dark`
   replace `topo-light` and `topo-dark`, which are removed. TAK clients and other tile users must change their

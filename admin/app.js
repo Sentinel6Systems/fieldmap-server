@@ -129,14 +129,93 @@ function setBox(b) {
   b.w = Math.min(b.w, 720); b.h = b.w / r;
   box = b;
   map.setAttribute("viewBox", `${b.x} ${b.y} ${b.w} ${b.h}`);
+  drawTiles();
   drawLabels();
+}
+
+// ---------- a real map behind the regions, when zoomed in ----------
+
+// Zoomed in, the outlines and a few town names do not show where a place is (the 1 m area is
+// placed by a click). From TILES_FROM on, map tiles lie behind the regions: this server's own
+// map where it has one, OpenStreetMap's tiles from the Internet elsewhere. With neither (no
+// map yet and no Internet) the map stays as it was.
+const TILES_FROM = 7, TILES_TO = 16;
+const OSM_TILES = "https://tile.openstreetmap.org";
+const tileLayer = document.createElementNS(SVG, "g");
+let ownTiles = null;       // {url, bounds: [w, s, e, n]} once this server's tile server answered with a base map
+let tilesShown = false;
+
+// This server's tile server: beside this page (the web front), or under /maps/ (its own nginx).
+async function findOwnTiles() {
+  const base = location.pathname.startsWith("/mapadmin") ? location.origin
+    : `${location.protocol}//${location.hostname}${status.web_port === 80 ? "" : ":" + status.web_port}`;
+  const get = async url => { try { const r = await fetch(url, { cache: "no-store" }); return r.ok ? await r.json() : null; } catch { return null; } };
+  for (const root of [base, `${base}/maps`]) {
+    const styles = await get(`${root}/styles.json`);
+    if (!Array.isArray(styles)) continue;
+    const have = new Set(styles.map(t => t.id));
+    const night = matchMedia("(prefers-color-scheme: light)").matches ? [] : ["topo-usgs-dark"];
+    const id = [...night, "topo-usgs", "osm"].find(k => have.has(k));
+    const data = await get(`${root}/data/basemap.json`);
+    if (!id || !data || !Array.isArray(data.bounds)) return;
+    ownTiles = { url: `${root}/styles/${id}`, bounds: data.bounds };
+    return drawTiles();
+  }
+}
+
+// True where this server's base map has something to show: inside its file's bounds and, when
+// a build from this page made it, inside one of that build's regions.
+function ownMapAt(lon, lat) {
+  const now = status && status.layers.basemap;
+  if (!ownTiles || !now || !now.present) return false;
+  const [w, s, e, n] = ownTiles.bounds;
+  if (lon < w || lon > e || lat < s || lat > n) return false;
+  const built = (now.regions || []).filter(id => REG[id]);
+  return !built.length || built.some(id => { const [bw, bs, be, bn] = REG[id].bbox; return lat >= bs && lat <= bn && (bw <= be ? lon >= bw && lon <= be : lon >= bw || lon <= be); });
+}
+
+const latOf = y => (2 * Math.atan(Math.exp(-y * Math.PI / 180)) - Math.PI / 2) * 180 / Math.PI;
+
+function drawTiles() {
+  if (!map.clientWidth) return;
+  // The zoom whose 256 px tiles are nearest to the size they are drawn at.
+  const z = Math.round(Math.log2(map.clientWidth / box.w * 360 / 256));
+  const on = z >= TILES_FROM;
+  if (on !== tilesShown) {
+    tilesShown = on;
+    map.classList.toggle("has-tiles", on);
+    $("tiles-credit").hidden = !on;
+  }
+  if (!on) return tileLayer.replaceChildren();
+  const zz = Math.min(TILES_TO, z), n = 2 ** zz, side = 360 / n;
+  const x0 = Math.floor((box.x + 180) / side), x1 = Math.floor((box.x + box.w + 180) / side);
+  const y0 = Math.max(0, Math.floor((box.y + 180) / side)), y1 = Math.min(n - 1, Math.floor((box.y + box.h + 180) / side));
+  const keep = new Map([...tileLayer.children].map(c => [c.dataset.key, c])), out = [];
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    const x = -180 + tx * side, y = -180 + ty * side, col = ((tx % n) + n) % n;
+    const lon = -180 + (col + 0.5) * side, lat = latOf(y + side / 2);
+    const url = ownMapAt(lon, lat) ? `${ownTiles.url}/${zz}/${col}/${ty}.jpg` : `${OSM_TILES}/${zz}/${col}/${ty}.png`;
+    const key = `${url} ${tx}`;
+    let im = keep.get(key);
+    if (!im) {
+      im = document.createElementNS(SVG, "image");
+      im.dataset.key = key;
+      im.setAttribute("href", url);
+      im.setAttribute("preserveAspectRatio", "none");
+      // A little over its square, so that no line of the sea shows between two tiles.
+      im.setAttribute("x", x); im.setAttribute("y", y); im.setAttribute("width", side * 1.004); im.setAttribute("height", side * 1.004);
+      im.addEventListener("error", () => im.remove());     // no Internet, or no such tile: the plain map shows there
+    }
+    out.push(im);
+  }
+  tileLayer.replaceChildren(...out);
 }
 
 // Town names, the largest first, as many as fit: they tell the user where they are.
 function drawLabels() {
   const layer = $("labels"), sx = map.clientWidth / box.w, sy = map.clientHeight / box.h, out = [];
   const top = $("crumbs").offsetHeight + 18;       // below the "where you are" buttons, which wrap on a phone
-  if (box.w < 200) for (const [name, lon, lat] of PLACES) {
+  if (box.w < 200 && !tilesShown) for (const [name, lon, lat] of PLACES) {
     for (const shift of [0, 360]) {
       const x = (lon + shift - box.x) * sx, y = (mercY(lat) - box.y) * sy;
       if (x > 10 && y > top && x < map.clientWidth - 90 && y < map.clientHeight - 40 &&
@@ -276,6 +355,7 @@ function draw() {
     p.setAttribute("class", "backdrop");
     map.append(p);
   }
+  map.append(tileLayer);
   const ids = KIDS[view] || [];
   // Large regions first, so that small ones lie on top and can be clicked.
   for (const id of [...ids].sort((a, b) => REG[b].land_km2 - REG[a].land_km2)) for (const shift of [0, 360]) {
@@ -322,7 +402,7 @@ $("placing-stop").onclick = () => setPlacing(false);
 map.addEventListener("click", ev => {
   if (!placing || (drag && drag.moved)) return;
   const [x, y] = toMap(ev);
-  const lat = (2 * Math.atan(Math.exp(-y * Math.PI / 180)) - Math.PI / 2) * 180 / Math.PI;
+  const lat = latOf(y);
   detail = { lon: ((x + 540) % 360) - 180, lat, km: +$("opt-detail-km").value };
   localStorage.setItem("detail", JSON.stringify(detail));
   setPlacing(false);
@@ -764,6 +844,7 @@ async function start() {
     }
     setOptions(JSON.parse(localStorage.getItem("options") || "{}"));
     setInterval(poll, 3000);
+    findOwnTiles();
   }
   draw();
   fit();

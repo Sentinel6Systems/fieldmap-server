@@ -90,6 +90,9 @@ A build from the page writes `data/admin/region.env` and runs `build-region.sh -
 written to `data/incoming` and moved into `data/` together when every step has finished; then the tile server is
 restarted. The page lists each installed layer with the regions of the build that made it (`data/admin/state.json`);
 a layer file copied into `data/` by hand, or built from the command line, is listed as built outside the Map Builder.
+Zoomed in, the page's region map has map tiles behind the regions: this server's own (`topo-usgs`) where its base
+map covers the place, else the browser loads OpenStreetMap's standard tiles (`tile.openstreetmap.org`) from the
+Internet, which shows OpenStreetMap's servers the place looked at. Offline, those tiles are not there.
 `tools/make-admin-regions.py` (run in the tool container) rewrites `admin/regions.json`,
 `admin/land.json` and `admin/places.json` to pick up new extracts and current download sizes.
 
