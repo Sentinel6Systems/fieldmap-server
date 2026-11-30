@@ -1142,6 +1142,10 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(413, "The request is too large.")
         if length <= 0:
             raise Refused(400, "The request has no content.")
+        # Only JSON: a page on another site can send a form or text/plain without asking first, but
+        # application/json makes the browser ask (a preflight), which this service never answers.
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            raise Refused(415, "Send JSON (Content-Type: application/json).")
         data = self.rfile.read(length)
         self.unread = False
         def no_constant(name):          # NaN and Infinity are not JSON

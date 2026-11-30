@@ -203,6 +203,15 @@ class VoiceServerTest(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/admin", OUTSIDE, {"on": True})[0], 403)
         self.assertEqual(self.ask("GET", "/admin")[1]["service"], "fieldmap-voice")
 
+    def test_only_json_so_another_site_cannot_send_without_asking(self):
+        self.switch(True)
+        for kind in ("text/plain", "application/x-www-form-urlencoded", ""):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("POST", "/admin", body=json.dumps({"deleteClips": True}), headers={**HOME, "Content-Type": kind})
+            self.assertEqual(conn.getresponse().status, 415, kind)
+            conn.close()
+        self.assertTrue(self.ask("GET", "/admin")[1]["enabled"])
+
     def test_strangers_refused(self):
         self.switch(True)
         for headers in ({"X-Real-IP": "203.0.113.5"}, {**HOME, "X-Forwarded-For": "203.0.113.5"}, {"X-Fieldmap-Fingerprint": "nope"}):

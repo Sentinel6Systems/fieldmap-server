@@ -1613,6 +1613,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, {"error": "Not found."})
 
     def do_POST(self):
+        # Only JSON: a page on another site can send a form or text/plain without asking first, but
+        # application/json makes the browser ask (a preflight), which this service never answers.
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            self.close_connection = True
+            return self.send(415, {"error": "Send JSON (Content-Type: application/json)."})
         body = self.body()
         if self.path not in ("/join", "/join-codes", "/defaults", "/remove", "/enabled", "/auto-off", "/recheck", "/forwarding", "/find-address", "/new-port",
                              "/way", "/netbird", "/netbird/isolation", "/netbird/forget"):

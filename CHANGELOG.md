@@ -2,6 +2,11 @@
 
 ## Since v1.0.0
 
+- **Only JSON to the services.** The sharing, push-to-talk and remote access services now refuse a request
+  body that is not `Content-Type: application/json` (HTTP 415). Before, a web page on another site, open in a
+  browser on the local network, could switch them or add a device with a plain form or text POST. The app and the
+  server's own pages already send JSON.
+
 - **Add Device replaces Start Pairing.** Each device now joins with a join code: **Add Device** on the Devices page
   shows a QR code, a link to a new join page (`/join/`: Download App, Open in Fieldmap) and a code to type, valid for
   10 minutes and one device. The app gets the server's address, its team defaults and, while Remote Connectivity is

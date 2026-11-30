@@ -35,6 +35,7 @@ class FakeRequest:
         self.headers = dict(headers or {})
         if data:
             self.headers["Content-Length"] = str(len(data))
+            self.headers.setdefault("Content-Type", "application/json")
         handler = ss.Handler.__new__(ss.Handler)
         handler.command, handler.path, handler.headers, handler.rfile = method, path, self.headers, io.BytesIO(data)
         self.out = {}
@@ -642,6 +643,18 @@ class ShareServerTest(unittest.TestCase):
         self.assertEqual(400, self.ask("POST", "/position", headers={**HOME, "Content-Length": "many"}).status)
         self.assertEqual(400, self.ask("POST", "/position", headers={**HOME, "Content-Length": "-5"}).status)
 
+    def test_only_json_so_another_site_cannot_send_without_asking(self):
+        # A page on another site can POST text/plain or a form with no preflight; JSON needs one.
+        for kind in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", ""):
+            headers = {**HOME, "Content-Type": kind}
+            self.assertEqual(415, self.ask("POST", "/admin", {"on": False}, headers).status, kind)
+            self.assertEqual(415, self.ask("POST", "/position", position(), headers).status, kind)
+            self.assertEqual(415, self.ask("PUT", "/markers/" + MARKER, marker(), headers).status, kind)
+            self.assertEqual(415, self.ask("POST", "/messages", {"x": 1}, headers).status, kind)
+        self.assertTrue(self.ss.on, "the switch stayed on")
+        self.assertEqual(204, self.ask("POST", "/position", position(), {**HOME, "Content-Type": "application/json; charset=utf-8"}).status,
+                         "what the app sends (OkHttp)")
+
     def test_only_the_listed_addresses_and_methods(self):
         for method, path in (("GET", "/"), ("GET", "/markers"), ("GET", "/settings.json"), ("GET", "/../remote/ca.key"), ("POST", "/enrol"),
                              ("GET", "/info/"), ("GET", "/state/x"), ("GET", "/info" + "x" * 300)):
@@ -715,7 +728,8 @@ class OverTheSocketTest(unittest.TestCase):
     def ask(self, method, path, body=None, headers=HOME, connection=None):
         once = connection is None
         connection = connection or self.connect()
-        connection.request(method, path, body=json.dumps(body) if body is not None else None, headers=headers)
+        connection.request(method, path, body=json.dumps(body) if body is not None else None,
+                           headers={**headers, **({"Content-Type": "application/json"} if body is not None else {})})
         r = connection.getresponse()
         text = r.read()
         if once:

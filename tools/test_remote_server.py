@@ -42,6 +42,8 @@ class FakeRequest:
         self.headers = dict(headers or {})
         if data:
             self.headers["Content-Length"] = str(len(data))
+        if method == "POST":
+            self.headers.setdefault("Content-Type", "application/json")
         handler = rs.Handler.__new__(rs.Handler)
         handler.path, handler.headers, handler.rfile = path, self.headers, io.BytesIO(data)
         self.out = {}
@@ -280,6 +282,16 @@ class RemoteServerTest(unittest.TestCase):
         for headers in [{"X-Real-IP": "10.0.0.7"}, {"X-Real-IP": "172.20.1.1"}, {"X-Real-IP": "fd00::5"},
                         {"X-Real-IP": "::ffff:192.168.1.20"}, {}]:
             self.assertEqual(200, self.get("/info", headers).status, headers)
+
+    def test_only_json_so_another_site_cannot_send_without_asking(self):
+        # A page on another site can POST text/plain or a form with no preflight; JSON needs one.
+        for kind in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", ""):
+            headers = {**LAN, "Content-Type": kind}
+            for path, body in (("/join-codes", {"action": "new"}), ("/defaults", {"sharing": True}), ("/remove", {"id": "x"}),
+                               ("/enabled", {"on": True}), ("/new-port", {}), ("/netbird", {"on": False})):
+                self.assertEqual(415, self.post(path, body, headers).status, (kind, path))
+        self.assertEqual(200, self.post("/join-codes", {"action": "new"}, {**LAN, "Content-Type": "application/json; charset=utf-8"}).status,
+                         "what the app (OkHttp) and the pages send")
 
     def test_phones_at_home_with_a_global_ipv6_address_count_as_local(self):
         with mock.patch.object(self.rs.portmap, "global_ipv6", return_value=["2001:db8:77::10"]):
