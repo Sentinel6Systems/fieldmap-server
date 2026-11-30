@@ -72,7 +72,6 @@ import secrets
 import shutil
 import signal
 import socket
-import socketserver
 import subprocess
 import sys
 import tempfile
@@ -82,6 +81,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import portmap  # noqa: E402
+import servicekit  # noqa: E402
+from servicekit import Refused, setting, write_private  # noqa: E402
 import netbird_isolation as isolation  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -159,15 +160,6 @@ def openssl(*args, stdin=None):
     return done.stdout
 
 
-def write_private(path, data):
-    """Writes a file only its owner can read, all at once."""
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
-
-
 def fingerprints(cert_pem):
     """SHA-1 and SHA-256 of a certificate, as nginx writes them: lower-case hex, no colons."""
     der = openssl("x509", "-outform", "DER", stdin=cert_pem)
@@ -177,10 +169,6 @@ def fingerprints(cert_pem):
 def random_name():
     """A name that says nothing: certificates are seen by whoever connects, and logged."""
     return "b" + secrets.token_hex(10)
-
-
-def setting(name, default=""):
-    return os.environ.get(name) or default
 
 
 def gateway_port():
@@ -653,12 +641,7 @@ def load_settings():
     "direct", the router's port, by default, or "netbird") and "netbird" (NetBird is wanted
     now; scripts/firewall.sh reads "way" and "netbird" to open the gateway's port to the
     world, or on NetBird's interface only)."""
-    try:
-        with open(SETTINGS) as f:
-            data = json.load(f)
-            return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return servicekit.read_settings(SETTINGS)
 
 
 def save_settings(**changes):
@@ -1444,24 +1427,10 @@ def isolation_report():
 
 # ---------- the service ----------
 
-# The addresses of home and office networks, and of the box itself. Named one by one:
-# Python's "is_private" also covers ranges that are not local networks.
-LOCAL_NETWORKS = [ipaddress.ip_network(n) for n in (
-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8",
-    "fc00::/7", "fe80::/10", "::1/128")]
-
-FORWARDED = ("X-Forwarded-For", "Forwarded", "X-Forwarded-Host", "CF-Connecting-IP", "True-Client-IP", "Tailscale-Funnel-Request")
-
-
-def own_prefixes():
-    """The IPv6 networks this machine is on: devices at home have global addresses in them."""
-    out = []
-    for address in portmap.global_ipv6():
-        try:
-            out.append(ipaddress.ip_network(address + "/64", strict=False))
-        except ValueError:
-            pass
-    return out
+# The same rule as caller() in tools/share-server.py and tools/voice-server.py (tools/servicekit.py;
+# the tests hold them together).
+LOCAL_NETWORKS, FORWARDED = servicekit.LOCAL_NETWORKS, servicekit.FORWARDED
+own_prefixes = servicekit.OwnPrefixes(servicekit.clock)
 
 
 def lan(headers):
@@ -1476,49 +1445,20 @@ def lan(headers):
     if any(headers.get(h) for h in FORWARDED):
         return False
     real = headers.get("X-Real-IP")
-    if real is None:
-        return True
-    try:
-        address = ipaddress.ip_address(real.strip())
-    except ValueError:
-        return False
-    if getattr(address, "ipv4_mapped", None):
-        address = address.ipv4_mapped
-    # The box's own prefixes are asked for (the `ip` command) only when the usual local ranges do not hold it.
-    return any(address in network for network in LOCAL_NETWORKS) or any(address in network for network in own_prefixes())
+    return real is None or servicekit.local_address(real, own_prefixes) is not None
 
 
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
+class Handler(servicekit.Handler):
     server_version = "fieldmap-remote"
 
     def log_message(self, fmt, *args):
         if self.path != "/check":
             sys.stderr.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
 
+    log_request = BaseHTTPRequestHandler.log_request    # every request, as before (not only what went wrong)
+
     def address_string(self):
         return self.headers.get("X-Real-IP") or "-"
-
-    def send(self, status, body=None):
-        data = json.dumps(body).encode() if body is not None else b""
-        self.send_response(status)
-        if data:
-            self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        if data:                        # an answer without one is complete, and the gateway may be gone
-            self.wfile.write(data)
-
-    def body(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        if not 0 < length <= 16384:
-            return {}
-        try:
-            data = json.loads(self.rfile.read(length))
-            return data if isinstance(data, dict) else {}
-        except ValueError:
-            return {}
 
     def code_ok(self, body):
         pin = setting("REMOTE_PIN")
@@ -1614,12 +1554,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send(404, {"error": "Not found."})
 
     def do_POST(self):
-        # Only JSON: a page on another site can send a form or text/plain without asking first, but
-        # application/json makes the browser ask (a preflight), which this service never answers.
-        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
-            self.close_connection = True
-            return self.send(415, {"error": "Send JSON (Content-Type: application/json)."})
-        body = self.body()
+        self.unread = True
+        try:
+            body = self.body(16384)     # JSON only: see servicekit.Handler.body
+        except Refused as e:
+            return self.send(e.status, {"error": e.text})
+        if not isinstance(body, dict):
+            return self.send(400, {"error": "Expected a JSON object."})
         if self.path not in ("/join", "/join-codes", "/defaults", "/remove", "/enabled", "/auto-off", "/recheck", "/forwarding", "/find-address", "/new-port",
                              "/way", "/netbird", "/netbird/isolation", "/netbird/forget"):
             return self.send(404, {"error": "Not found."})
@@ -1768,13 +1709,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, answer)
 
 
-class SocketServer(ThreadingHTTPServer):
-    """The same server on a Unix socket (a file) instead of a network port."""
-    address_family = socket.AF_UNIX
-
-    def server_bind(self):
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = "localhost", 0
+class SocketServer(servicekit.UnixSocket, ThreadingHTTPServer):
+    pass
 
 
 def keep_up():

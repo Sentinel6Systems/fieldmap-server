@@ -56,7 +56,6 @@ Settings in the environment (scripts/remote.sh reads them from .env):
 import argparse
 import base64
 import hashlib
-import ipaddress
 import json
 import os
 import queue
@@ -64,18 +63,17 @@ import re
 import secrets
 import signal
 import socket
-import socketserver
 import struct
 import sys
 import threading
 import time
 import traceback
-import unicodedata
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from urllib.parse import unquote_plus, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import portmap  # noqa: E402
+import servicekit  # noqa: E402
+from servicekit import ID, Refused, bad_text, clean_id, clock, setting, write_private  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VOICE = os.path.abspath(os.environ.get("VOICE_DIR") or os.path.join(ROOT, "data", "voice"))
@@ -86,8 +84,9 @@ CLIPS = os.path.join(VOICE, "clips")                # the recordings: <id>.c2
 INDEX = os.path.join(VOICE, "clips.json")           # what they are: who, to whom, when, how long
 
 VERSION = 1
-# The codecs a transmission may be in: Codec 2 (codec2.org) in one of three modes, each a frame of a fixed length in a fixed number of bytes (c2enc's packing): bytes, milliseconds, and its
-# number in a .c2 file's header.
+# The codecs a transmission may be in: Codec 2 (codec2.org) in one of three modes, each a frame of
+# a fixed length in a fixed number of bytes (c2enc's packing): bytes, milliseconds, and its number
+# in a .c2 file's header.
 CODEC2 = {"codec2-3200": (8, 20, 0), "codec2-1600": (8, 40, 2), "codec2-700c": (4, 40, 8)}
 CODECS = list(CODEC2)
 C2_MAGIC = b"\xc0\xde\xc2"
@@ -125,12 +124,8 @@ RATE_ALL = (10, 60)
 RATE_TALK = (1, 10)
 RATE_SWITCH = (1 / 6, 10)
 
-ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 CLIP_ID = re.compile(r"[0-9a-f]{32}")
 TIME = re.compile(r"20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-6][0-9]Z")
-FINGERPRINT = re.compile(r"[0-9a-f]{40}")
-# Marks that turn the direction of the text around them: a name could hide what it says.
-TURNING = set("‪‫‬‭‮⁦⁧⁨⁩")
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"   # RFC 6455's fixed key suffix, the same in every WebSocket server  s6-allow
 
 lock = threading.RLock()
@@ -142,52 +137,11 @@ on = False                      # the switch; read from SETTINGS when the servic
 devices = {}                    # uid -> Connection, the devices connected now
 talks = {}                      # talk id -> Talk, the transmissions going on now
 clips = {"seq": 0, "list": []}  # read from INDEX; see "Recordings"
-buckets = {}                    # (what, caller) -> [tokens, clock()]
 streams = [0]                   # the last stream number given out (1 to 255, then round again)
-
-
-class Refused(Exception):
-    """An answer other than 200: Refused(status, plain words)."""
-
-    def __init__(self, status, text):
-        super().__init__(text)
-        self.status, self.text = status, text
-
-
-def clock():
-    """Seconds that only go forward: a box without a clock chip sets its time after it starts."""
-    return time.monotonic()
-
-
-def setting(name, default=""):
-    return os.environ.get(name) or default
 
 
 def now_text():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-
-def write_private(path, data):
-    """Writes a file only its owner can read, all at once, and waits until it is on the disk:
-    boxes get unplugged."""
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-
-
-def bad_text(text):
-    """True for text with control characters, line breaks or direction marks in it."""
-    return any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") or c in TURNING for c in text)
-
-
-def clean_id(value, what="uid"):
-    if not isinstance(value, str) or not ID.fullmatch(value):
-        raise ValueError(f"The {what} must be 8 to 64 letters, digits or hyphens.")
-    return value
 
 
 def clean_name(value):
@@ -201,12 +155,7 @@ def clean_name(value):
 def load_settings():
     """Reads the switch: off unless the file says on."""
     global on
-    try:
-        with open(SETTINGS) as f:
-            data = json.load(f)
-        on = isinstance(data, dict) and data.get("enabled") is True
-    except (OSError, ValueError):
-        on = False
+    on = servicekit.read_settings(SETTINGS).get("enabled") is True
     return on
 
 
@@ -562,73 +511,18 @@ def delete_clips():
 
 # ---------- who is asking, and how often ----------
 
-# The addresses of home and office networks, and of the box itself; the forwarding headers a
-# proxy or tunnel on the way would add. The same rule as caller() in tools/share-server.py and
-# lan() in tools/remote-server.py (the tests hold them together).
-LOCAL_NETWORKS = [ipaddress.ip_network(n) for n in (
-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8",
-    "fc00::/7", "fe80::/10", "::1/128")]
-
-FORWARDED = ("X-Forwarded-For", "Forwarded", "X-Forwarded-Host", "CF-Connecting-IP", "True-Client-IP", "Tailscale-Funnel-Request")
-
-own_networks = [0.0, []]        # when asked last, and the answer
-
-
-def own_prefixes():
-    """The IPv6 networks this machine is on: devices at home have global addresses in them.
-    Asked again at most once a minute."""
-    if clock() - own_networks[0] > 60 or not own_networks[0]:
-        found = []
-        for address in portmap.global_ipv6():
-            try:
-                found.append(ipaddress.ip_network(address + "/64", strict=False))
-            except ValueError:
-                pass
-        own_networks[:] = [clock(), found]
-    return own_networks[1]
+# The same rule as caller() in tools/share-server.py and lan() in tools/remote-server.py
+# (tools/servicekit.py; the tests hold them together).
+own_prefixes = servicekit.OwnPrefixes(lambda: clock())
+own_networks = own_prefixes.cache       # when asked last, and the answer
+limits = servicekit.Limits(lock, lambda: clock())
+allow = limits.allow
+buckets = limits.buckets                # (what, caller) -> [tokens, clock()]
+LOCAL_NETWORKS, FORWARDED = servicekit.LOCAL_NETWORKS, servicekit.FORWARDED
 
 
 def caller(headers):
-    """Who sent a request: ("home", address) through the box's web server from the local
-    network, ("outside", certificate) through the gateway, ("box", "") a program on the box
-    itself, or None: somebody who gets no answer. See caller() in tools/share-server.py."""
-    real = headers.get("X-Real-IP")
-    if real is None:
-        fingerprint = headers.get("X-Fieldmap-Fingerprint")
-        if fingerprint is None:
-            return ("box", "")
-        fingerprint = fingerprint.strip().lower()
-        return ("outside", fingerprint) if FINGERPRINT.fullmatch(fingerprint) else None
-    if any(headers.get(h) for h in FORWARDED):
-        return None
-    try:
-        address = ipaddress.ip_address(real.strip())
-    except ValueError:
-        return None
-    if getattr(address, "ipv4_mapped", None):
-        address = address.ipv4_mapped
-    if any(address in network for network in LOCAL_NETWORKS) or any(address in network for network in own_prefixes()):
-        return ("home", str(address))
-    return None
-
-
-def allow(what, who, rate):
-    """False when `who` has asked for `what` more often than `rate` (a second, burst) lets."""
-    a_second, burst = rate
-    with lock:
-        now = clock()
-        if len(buckets) > 5000:         # forget whoever has been quiet long enough to be full again
-            for key in [k for k, (tokens, then) in buckets.items() if now - then > 600]:
-                del buckets[key]
-            if len(buckets) > 5000:
-                buckets.clear()
-        tokens, then = buckets.get((what, who), (burst, now))
-        tokens = min(burst, tokens + (now - then) * a_second)
-        if tokens < 1:
-            buckets[(what, who)] = [tokens, now]
-            return False
-        buckets[(what, who)] = [tokens - 1, now]
-        return True
+    return servicekit.caller(headers, own_prefixes)
 
 
 # ---------- the WebSocket (RFC 6455), the server's side ----------
@@ -1024,78 +918,11 @@ CLIP_PATH = re.compile(r"/clips/([0-9a-f]{32})")
 UPLOAD_PATH = re.compile(r"/upload/([0-9a-f]{32})")
 
 
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
+class Handler(servicekit.Handler):
     server_version = "fieldmap-voice"
     timeout = 15                    # a request that does not arrive in this time is dropped
 
-    def version_string(self):
-        return self.server_version      # and not what runs it
-
-    def log_message(self, fmt, *args):
-        sys.stderr.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
-
-    def log_request(self, code="-", size="-"):
-        # Only what went wrong, and never what was sent: names stay out of the log.
-        if isinstance(code, int) and code >= 400 and code != 503:
-            sys.stderr.write("%s %s %s %s\n" % (self.log_date_time_string(), code, self.command, urlsplit(self.path).path[:80]))
-
-    def send(self, status, body=None, kind="application/json", headers=None):
-        data = body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else b""
-        if getattr(self, "unread", False):
-            self.close_connection = True
-        self.send_response(status)
-        if data:
-            self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        for name, value in (headers or {}).items():
-            self.send_header(name, value)
-        if self.close_connection:
-            self.send_header("Connection", "close")
-        self.end_headers()
-        if data:
-            self.wfile.write(data)
-
-    def body(self, limit):
-        try:
-            length = int(self.headers.get("Content-Length") or "")
-        except ValueError:
-            raise Refused(400, "The request has no content.")
-        if length > limit:
-            raise Refused(413, "The request is too large.")
-        if length <= 0:
-            raise Refused(400, "The request has no content.")
-        # Only JSON: a page on another site can send a form or text/plain without asking first, but
-        # application/json makes the browser ask (a preflight), which this service never answers.
-        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
-            raise Refused(415, "Send JSON (Content-Type: application/json).")
-        data = self.rfile.read(length)
-        self.unread = False
-        def no_constant(name):          # NaN and Infinity are not JSON
-            raise ValueError(name)
-        try:
-            return json.loads(data, parse_constant=no_constant)
-        except (ValueError, RecursionError):
-            raise Refused(400, "The request is not JSON.")
-
-    def answer(self):
-        self.unread = (self.headers.get("Content-Length") or "0").strip() != "0" or bool(self.headers.get("Transfer-Encoding"))
-        try:
-            result = self.route()
-            if result is not None:
-                self.send(*result)
-        except Refused as e:
-            self.send(e.status, {"error": e.text})
-        except ValueError as e:
-            self.send(400, {"error": str(e)})
-        except (ConnectionError, TimeoutError):
-            raise
-        except Exception:
-            traceback.print_exc()
-            self.send(500, {"error": "An error occurred on the server."})
-
-    do_GET = do_POST = do_PUT = do_DELETE = answer
+    do_GET = do_POST = do_PUT = do_DELETE = servicekit.Handler.answer
 
     def route(self):
         """Answers one request: (status, body[, type]), or None when it became a WebSocket."""
@@ -1230,16 +1057,13 @@ class Handler(BaseHTTPRequestHandler):
                          "maxBytes": max_bytes(), "keepDays": KEEP_DAYS}
 
 
-class Server(ThreadingHTTPServer):
+class Server(servicekit.Server):
     """Answers at most MAX_BUSY plain requests at the same time; whoever comes on top is hung up
     on. A WebSocket leaves that count once it is open (MAX_CONNECTIONS holds those)."""
-    daemon_threads = True
     busy = threading.BoundedSemaphore(MAX_BUSY)
     mine = threading.local()
 
     def process_request(self, request, client_address):
-        if not self.busy.acquire(blocking=False):
-            return self.shutdown_request(request)
         if request.family != socket.AF_UNIX:
             # Sound goes out in small frames, each as soon as it comes: never held back to fill a packet.
             request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -1253,23 +1077,14 @@ class Server(ThreadingHTTPServer):
     def process_request_thread(self, request, client_address):
         self.mine.released = False
         try:
-            super().process_request_thread(request, client_address)
+            ThreadingHTTPServer.process_request_thread(self, request, client_address)
         finally:
             if not self.mine.released:
                 self.busy.release()
 
-    def handle_error(self, request, client_address):
-        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
-            super().handle_error(request, client_address)
 
-
-class SocketServer(Server):
-    """The same server on a Unix socket (a file) instead of a network port."""
-    address_family = socket.AF_UNIX
-
-    def server_bind(self):
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = "localhost", 0
+class SocketServer(servicekit.UnixSocket, Server):
+    pass
 
 
 def serve(host, port):

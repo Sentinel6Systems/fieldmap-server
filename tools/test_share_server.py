@@ -80,7 +80,7 @@ class ShareServerTest(unittest.TestCase):
         self.time = 1000.0
         self.clock = mock.patch.object(self.ss, "clock", side_effect=lambda: self.time)
         self.clock.start()
-        self.no_v6 = mock.patch.object(self.ss.portmap, "global_ipv6", return_value=[])
+        self.no_v6 = mock.patch.object(self.ss.servicekit.portmap, "global_ipv6", return_value=[])
         self.no_v6.start()
         self.quiet = contextlib.redirect_stdout(io.StringIO())
         self.quiet.__enter__()
@@ -308,7 +308,7 @@ class ShareServerTest(unittest.TestCase):
     def test_phones_at_home_with_a_global_ipv6_address_count_as_local(self):
         self.assertEqual(403, self.ask("GET", "/state", headers={"X-Real-IP": "2001:db8:77::20"}).status)
         self.ss.own_networks[:] = [0.0, []]
-        with mock.patch.object(self.ss.portmap, "global_ipv6", return_value=["2001:db8:77::10"]) as asked:
+        with mock.patch.object(self.ss.servicekit.portmap, "global_ipv6", return_value=["2001:db8:77::10"]) as asked:
             for _ in range(3):
                 self.assertEqual(200, self.ask("GET", "/state", headers={"X-Real-IP": "2001:db8:77::20"}).status)
             self.assertEqual(1, asked.call_count, "the machine's networks are not asked for on every request")

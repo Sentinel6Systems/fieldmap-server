@@ -159,6 +159,8 @@ choice per scale in the print tool.
 - Back up `data/remote/` with the server. If it is lost, every device has to be paired again.
 - The service is `tools/remote-server.py` with `tools/portmap.py` (Python's standard library, `openssl` and `ip`),
   run by `fieldmap-remote.service`. Tests: `python3 -m unittest tools/test_remote_server.py tools/test_portmap.py tools/test_netbird_isolation.py` (network isolation against a fake NetBird API).
+- What it shares with the sharing and push-to-talk services (who is local, rate limits, files written to the disk at
+  once, the JSON plumbing) is `tools/servicekit.py`. Tests: `python3 -m unittest tools/test_servicekit.py`.
 - NetBird: tested against a self-hosted NetBird server (v0.83.1) in containers, with the whole server (systemd, Docker,
   the installers) in a container and a second NetBird member as the device, direct and through NetBird's relay; not
   yet against NetBird's cloud or over a real Starlink line.

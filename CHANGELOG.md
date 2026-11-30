@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **One shared module for the device services.** What the sharing, push-to-talk and remote access services had
+  copied three times (who is local, rate limits, the JSON plumbing, files written to the disk at once) is now
+  `tools/servicekit.py`. Remote access now also waits until its files are on the disk before it goes on, and
+  answers a POST that is not a JSON object with 400. `./scripts/remote.sh setup` restarts the three services when
+  this module changes.
+
 - **Push-to-talk is Codec 2 only.** Opus is gone: a transmission or an upload must name its codec
   (`codec2-3200`, `codec2-1600` or `codec2-700c`); one without is refused. `/mapvoice/info` and `welcome` no longer
   carry `codec`. Recordings in Opus are deleted when the service starts. The app needs the version without Opus.

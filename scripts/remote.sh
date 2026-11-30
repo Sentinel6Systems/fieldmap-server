@@ -254,13 +254,13 @@ for _ in range(200):
     install_unit fieldmap-voice.service
     if [ "$UNITS_CHANGED" = yes ]; then $SUDO systemctl daemon-reload; fi
     $SUDO systemctl enable -q fieldmap-remote fieldmap-share fieldmap-voice
-    restart_if_changed fieldmap-remote scripts/remote.sh tools/remote-server.py tools/portmap.py tools/netbird_isolation.py
+    restart_if_changed fieldmap-remote scripts/remote.sh tools/remote-server.py tools/servicekit.py tools/portmap.py tools/netbird_isolation.py
     echo "== The service for live sharing between the apps"
     # Remote access does not depend on it: if it does not start, the rest is still set up.
-    restart_if_changed fieldmap-share scripts/remote.sh tools/share-server.py ||
+    restart_if_changed fieldmap-share scripts/remote.sh tools/share-server.py tools/servicekit.py tools/portmap.py ||
         echo "WARNING: the sharing service did not start. See: journalctl -u fieldmap-share" >&2
     echo "== The service for push-to-talk between the apps"
-    restart_if_changed fieldmap-voice scripts/remote.sh tools/voice-server.py ||
+    restart_if_changed fieldmap-voice scripts/remote.sh tools/voice-server.py tools/servicekit.py tools/portmap.py ||
         echo "WARNING: the push-to-talk service did not start. See: journalctl -u fieldmap-voice" >&2
 
     echo "== The gateway"
