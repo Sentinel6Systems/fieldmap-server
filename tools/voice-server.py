@@ -20,7 +20,10 @@ What it answers (the web server and the gateway put /mapvoice/ in front):
   GET    /talk                  the WebSocket (see "The conversation" below)
   GET    /clips?for=<uid>[,<uid>...][&since=<seq>]
                                 the recordings to everybody, to these devices, and from them
-  GET    /clips/<id>            one recording (audio/ogg)
+  GET    /clips/<id>            one recording (audio/ogg); one byte range of it with a Range header
+  GET    /upload/<id>?uid=<uid> how much of a talk being uploaded the server has: {"have"}
+  PUT    /upload/<id>?uid=&name=&to=&time=&total=&offset=
+                                the next part of a talk the device recorded (see "Uploads" below)
   GET    /admin                 for the Devices page: the switch, who is connected, the recordings
   POST   /admin                 {"on": true|false}: the switch; {"deleteClips": true}: every recording goes
 
@@ -68,7 +71,7 @@ import time
 import traceback
 import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import portmap  # noqa: E402
@@ -102,6 +105,11 @@ MAX_TEXT_FRAME = 1024           # bytes of a JSON message on the WebSocket
 OUT_QUEUE = 256                 # messages waiting for one slow device; more and its sound is dropped
 MAX_CLIPS = 20000
 MAX_FOR = 8                     # devices one GET /clips may ask for
+UPLOAD_MAGIC = b"FMPTT1"        # the start of an uploaded talk; then each packet as a u16 (big-endian) length and its bytes
+MAX_UPLOAD = 64 << 10           # bytes of one uploaded talk (60 s at 8 kbit/s, with its framing, is about 60 kB)
+MAX_PART = 16 << 10             # bytes of one PUT (the app sends 8 kB)
+MAX_UPLOADS = 200               # uploads under way, or finished and remembered, at once
+UPLOAD_DAYS = 1                 # an unfinished upload is forgotten after this; a finished one is remembered as long
 ADMIN_BYTES = 1024
 MAX_BUSY = 32                   # plain requests answered at the same time (WebSockets are counted apart)
 PRE_SKIP = 312                  # Ogg Opus pre-skip in 48 kHz samples: what Opus encoders add at the start
@@ -114,6 +122,7 @@ RATE_SWITCH = (1 / 6, 10)
 
 ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 CLIP_ID = re.compile(r"[0-9a-f]{32}")
+TIME = re.compile(r"20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-6][0-9]Z")
 FINGERPRINT = re.compile(r"[0-9a-f]{40}")
 # Marks that turn the direction of the text around them: a name could hide what it says.
 TURNING = set("‪‫‬‭‮⁦⁧⁨⁩")
@@ -402,6 +411,151 @@ def keep_clip(talk):
             remove_file(talk.id)
             print("A recording could not be written: %s" % e, flush=True)
             return None
+
+
+# ---------- uploads ----------
+
+# A device on a bad link keeps each talk it records. When the server got less of a live talk than
+# was said (it ended on "silence" or "gone", or the connection broke), or the talk was recorded with
+# no connection at all, the device uploads it in parts: it then replaces the live recording of the
+# same id, or is kept as a new one (a voice message). Uploaded talks need no floor and may overlap;
+# each is at most MAX_TALK seconds. The parts are kept in memory: after a restart the device starts
+# again from 0.
+uploads = {}                    # id -> {"uid", "name", "to", "time", "total", "data", "at", "clip"}
+
+
+def forget_uploads():
+    limit = clock() - UPLOAD_DAYS * 86400
+    for i in [i for i, u in uploads.items() if u["at"] < limit]:
+        del uploads[i]
+
+
+def read_talk(data):
+    """The packets of an uploaded talk, as (packet, samples); ValueError in plain words otherwise."""
+    if data[:len(UPLOAD_MAGIC)] != UPLOAD_MAGIC:
+        raise ValueError("This is not a recorded talk (FMPTT1).")
+    packets, at, samples = [], len(UPLOAD_MAGIC), 0
+    while at < len(data):
+        if at + 2 > len(data):
+            raise ValueError("The recorded talk is cut short.")
+        n = struct.unpack("!H", data[at:at + 2])[0]
+        packet = data[at + 2:at + 2 + n]
+        if len(packet) != n:
+            raise ValueError("The recorded talk is cut short.")
+        count = opus_samples(packet)
+        samples += count
+        if samples > MAX_TALK * 48000:
+            raise ValueError(f"A talk lasts at most {MAX_TALK} seconds.")
+        packets.append((packet, count))
+        at += 2 + n
+    if samples < MIN_KEEP * 48000:
+        raise ValueError("The recorded talk is too short to keep.")
+    return packets
+
+
+def store_upload(clip_id, u, packets):
+    """Keeps a finished upload as a recording, in place of one with the same id (it gets a new seq);
+    its line in clips.json, or None when the disk is full."""
+    data = ogg_opus(packets)
+    ms = sum(n for _, n in packets) // 48
+    with lock:
+        if not clips["seq"]:
+            load_clips()
+        clips["list"] = [c for c in clips["list"] if c["id"] != clip_id]
+        tidy(len(data))
+        try:
+            write_private(os.path.join(CLIPS, clip_id + ".opus"), data)
+            entry = {"seq": clips["seq"] + 1, "id": clip_id, "from": u["uid"], "name": u["name"], "to": u["to"],
+                     "time": u["time"], "at": time.time(), "ms": ms, "bytes": len(data)}
+            clips["list"].append(entry)
+            clips["seq"] += 1
+            save_index()
+            return entry
+        except OSError as e:
+            remove_file(clip_id)
+            save_index()
+            print("An uploaded recording could not be written: %s" % e, flush=True)
+            return None
+
+
+def tell_clip(entry, uploaded=False):
+    """A new recording: the devices it concerns are told."""
+    clip = {k: entry[k] for k in ("seq", "id", "from", "name", "to", "time", "ms", "bytes")}
+    if uploaded:
+        clip["uploaded"] = True
+    for d in list(devices.values()):
+        if entry["to"] == "*" or d.uid in (entry["to"], entry["from"]):
+            d.send_json({"type": "clip", "clip": clip})
+
+
+def upload_state(clip_id, uid):
+    with lock:
+        forget_uploads()
+        u = uploads.get(clip_id)
+        if u is None:
+            raise Refused(404, "The server has nothing of this talk.")
+        if u["uid"] != uid:
+            raise Refused(403, "This talk is another device's.")
+        return 200, {"have": u["total"] if u["clip"] else len(u["data"]), "done": bool(u["clip"])}
+
+
+def upload_part(clip_id, q, part):
+    """One PUT of an upload: (status, answer)."""
+    try:
+        uid, name = clean_id(q.get("uid")), clean_name(q.get("name"))
+        to = q.get("to")
+        if to != "*":
+            clean_id(to, "recipient")
+        if not TIME.fullmatch(q.get("time") or ""):
+            raise ValueError("The time must look like 2026-01-31T12:00:00Z.")
+        total, offset = int(q.get("total") or ""), int(q.get("offset") or "")
+    except (TypeError, ValueError) as e:
+        raise Refused(400, str(e) if str(e) and not str(e).startswith("invalid literal") else "Give uid, name, to, time, total and offset.")
+    if not len(UPLOAD_MAGIC) < total <= MAX_UPLOAD:
+        raise Refused(413, f"A recorded talk is at most {MAX_UPLOAD // 1024} kB.")
+    with lock:
+        forget_uploads()
+        u = uploads.get(clip_id)
+        if u is None:
+            # A live talk of this id is only the talker's to replace.
+            old = next((c for c in clips["list"] if c["id"] == clip_id), None) if clips["seq"] else None
+            if (old and old["from"] != uid) or any(t.id == clip_id and t.by.uid != uid for t in talks.values()):
+                raise Refused(403, "This talk is another device's.")
+            if len(uploads) >= MAX_UPLOADS:
+                raise Refused(503, "The server is busy with other uploads. Try again later.")
+            u = uploads[clip_id] = {"uid": uid, "name": name, "to": to, "time": q["time"], "total": total,
+                                    "data": bytearray(), "at": clock(), "clip": None}
+        if u["uid"] != uid:
+            raise Refused(403, "This talk is another device's.")
+        if u["clip"]:
+            return 200, {"have": u["total"], "done": True, "clip": u["clip"]}
+        if total != u["total"]:
+            raise Refused(400, "The talk's size changed during its upload.")
+        if offset != len(u["data"]):
+            return 409, {"have": len(u["data"])}
+        if not part or offset + len(part) > total:
+            raise Refused(400, "The part does not fit the talk's size.")
+        u["data"] += part
+        u["at"] = clock()
+        if len(u["data"]) < total:
+            return 200, {"have": len(u["data"]), "done": False}
+        data = bytes(u["data"])
+    try:
+        packets = read_talk(data)
+    except ValueError as e:
+        with lock:
+            uploads.pop(clip_id, None)
+        raise Refused(400, str(e))
+    entry = store_upload(clip_id, u, packets)
+    if entry is None:
+        with lock:
+            uploads.pop(clip_id, None)
+        raise Refused(507, "The server could not keep the talk. Its disk may be full.")
+    clip = {k: entry[k] for k in ("seq", "id", "from", "name", "to", "time", "ms", "bytes")}
+    with lock:
+        u["clip"], u["data"] = clip, bytearray()
+    tell_clip(entry, uploaded=True)
+    return 200, {"have": total, "done": True, "clip": clip}
 
 
 def clips_for(uids, since=None):
@@ -756,13 +910,12 @@ def finish(c, reason):
     end = {"type": "end", "stream": talk.stream, "id": talk.id, "ms": talk.ms(), "reason": reason}
     for d in talk.listeners:
         d.send_json(end)
-    kept = keep_clip(talk) if talk.ms() >= MIN_KEEP * 1000 else None
+    with lock:
+        uploaded = bool(uploads.get(talk.id, {}).get("clip"))  # the whole talk came already, uploaded: that one stays
+    kept = keep_clip(talk) if talk.ms() >= MIN_KEEP * 1000 and not uploaded else None
     c.send_json({"type": "ended", "id": talk.id, "ms": talk.ms(), "reason": reason, "kept": kept is not None})
     if kept:
-        clip = {k: kept[k] for k in ("seq", "id", "from", "name", "to", "time", "ms", "bytes")}
-        for d in list(devices.values()):
-            if kept["to"] == "*" or d.uid in (kept["to"], kept["from"]):
-                d.send_json({"type": "clip", "clip": clip})
+        tell_clip(kept)
 
 
 def tick():
@@ -895,6 +1048,7 @@ def converse(c, rfile):
 
 ROUTES = {"/info": ("GET",), "/talk": ("GET",), "/clips": ("GET",), "/admin": ("GET", "POST")}
 CLIP_PATH = re.compile(r"/clips/([0-9a-f]{32})")
+UPLOAD_PATH = re.compile(r"/upload/([0-9a-f]{32})")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -974,13 +1128,13 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(403, "Push-to-talk is available to local and paired devices only.")
         if not allow("all", who, RATE_ALL):
             raise Refused(429, "Too many requests. Try again in a few seconds.")
-        clip = CLIP_PATH.fullmatch(url.path)
-        methods = ("GET",) if clip else ROUTES.get(url.path)
+        clip, upload = CLIP_PATH.fullmatch(url.path), UPLOAD_PATH.fullmatch(url.path)
+        methods = ("GET",) if clip else ("GET", "PUT") if upload else ROUTES.get(url.path)
         if methods is None or len(self.path) > 700:
             raise Refused(404, "Not found.")
         if self.command not in methods:
             raise Refused(405, "This method is not permitted for this address.")
-        if url.query and url.path != "/clips":
+        if url.query and url.path != "/clips" and not upload:
             raise Refused(400, "This address takes nothing after a question mark.")
         if url.path == "/admin":
             return self.admin(who)
@@ -992,11 +1146,34 @@ class Handler(BaseHTTPRequestHandler):
             return self.websocket(who)
         if clip:
             return self.ranged(clip_file(clip.group(1)))
+        if upload:
+            return self.upload(upload.group(1), url.query)
         query = re.fullmatch(r"for=([A-Za-z0-9,-]{8,600})(&since=([0-9]{1,18}))?", url.query)
         uids = query.group(1).split(",") if query else []
         if not query or not 1 <= len(uids) <= MAX_FOR or not all(ID.fullmatch(u) for u in uids):
             raise Refused(400, f"Ask with for=<uid> (up to {MAX_FOR}, separated by commas) and since=<seq>.")
         return 200, clips_for(uids, int(query.group(3)) if query.group(3) else None)
+
+    def upload(self, clip_id, query):
+        """GET: how much of an upload the server has; PUT: its next part."""
+        q = {}
+        for pair in query.split("&") if query else []:
+            key, _, value = pair.partition("=")
+            q[key] = unquote_plus(value)
+        if self.command == "GET":
+            try:
+                return upload_state(clip_id, clean_id(q.get("uid")))
+            except ValueError as e:
+                raise Refused(400, str(e))
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError:
+            raise Refused(400, "The request has no content.")
+        if not 0 < length <= MAX_PART:
+            raise Refused(413 if length > MAX_PART else 400, f"Send parts of 1 to {MAX_PART // 1024} kB.")
+        part = self.rfile.read(length)
+        self.unread = False
+        return upload_part(clip_id, q, part)
 
     def ranged(self, data):
         """A recording, or the part of it a Range header asks for (a download that broke goes on

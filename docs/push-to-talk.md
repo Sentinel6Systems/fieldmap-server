@@ -37,6 +37,8 @@ OkHttp uses for WebSockets by itself.
 | `GET /mapvoice/talk` | the WebSocket (below); `503 {"enabled": false}` while off |
 | `GET /mapvoice/clips?for=<uid>[,<uid>...][&since=<seq>]` | the recordings to everybody, to these devices, and from them, after `seq` |
 | `GET /mapvoice/clips/<id>` | one recording, `audio/ogg` (Ogg Opus); a `Range` header resumes a broken download (below) |
+| `GET /mapvoice/upload/<id>?uid=<uid>` | how much of a talk being uploaded the server has (below) |
+| `PUT /mapvoice/upload/<id>?uid=&name=&to=&time=&total=&offset=` | the next part of a talk recorded on the device (below) |
 
 `/mapvoice/admin` is for the Devices page and is refused from outside.
 
@@ -64,6 +66,44 @@ GET /mapvoice/clips?for=test-phone-0001&since=1764300000
   or `bytes=-<last N>`) for the rest: `206` with `Content-Range: bytes <first>-<last>/<size>`. A start at or past
   the end: `416` with `Content-Range: bytes */<size>`. More than one range, or a header the server does not read:
   `200` with the whole file. A recording never changes under its id, so no `If-Range` is needed.
+
+### Uploads: nothing said is lost
+
+On a bad link the server may get less of a live talk than was said, or the device may have no connection at all
+when the button is pressed. The device keeps each talk it records and uploads it in parts:
+
+- when the live talk ended with `reason` `silence` or `gone`, or its `ms` is clearly shorter than what was
+  recorded, or the connection broke during it: with the `granted` id, and the upload **replaces** the live
+  recording (only the device that talked may replace it);
+- when it was recorded with no connection: with a new id the app makes (32 hex), as a voice message.
+
+An uploaded talk needs no floor (two may overlap), and lasts at most `maxTalk` seconds.
+
+```
+PUT /mapvoice/upload/<id>?uid=<uid>&name=<name>&to=<"*" or uid>&time=<UTC>&total=<bytes>&offset=<N>
+Content-Type: application/octet-stream
+body: bytes N .. N+len-1 of the talk (at most 16 kB a part; the app sends 8 kB)
+```
+
+- The talk: `FMPTT1` (6 bytes), then each Opus packet as a 16-bit big-endian length and its bytes. At most 64 kB
+  in all (`total`). Packets are checked as live sound (mono, at most 1275 bytes and 120 ms).
+- `time`: when the talk started, on the device's clock, as `2026-01-31T12:00:00Z`. Query values are URL-encoded
+  (`%20` or `+` for a space).
+- Answer: `200 {"have": <bytes the server has>, "done": false}` until the last part, then
+  `200 {"have": <total>, "done": true, "clip": {...}}`. Asked again after that (an answer lost on the way), the
+  same answer.
+- `offset` other than what the server has: `409 {"have": N}`; carry on from N.
+- `GET /mapvoice/upload/<id>?uid=<uid>`: `200 {"have": N, "done": false|true}` to resume after a break, or `404`
+  when the server has nothing of it (start from 0). A PUT never answers 404 (an unknown id starts a new upload):
+  404 or 405 on a PUT means a server from before uploads.
+- Refused, drop the talk: `400` (a bad value, or the talk is not one: not `FMPTT1`, cut short, not mono Opus,
+  shorter than 0.3 s, longer than `maxTalk`), `403` (another device's talk), `413` (too large). Try again later:
+  `503` (too many uploads at once), `507` (the server's disk is full).
+- An upload not finished in 24 hours is forgotten, and so is every upload under way when the service restarts:
+  `GET` then answers 404.
+
+When it is done, the devices it concerns get the usual `clip` message (below) with `"uploaded": true`, and a new
+`seq`: a device that heard the live part plays it again in full. `GET /clips` lists it as any recording.
 
 ## The WebSocket
 

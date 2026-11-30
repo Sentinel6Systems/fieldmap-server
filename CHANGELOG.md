@@ -7,6 +7,10 @@
   the 2 seconds. A broken download of a recording resumes (HTTP `Range`). Sound is sent on with no delay
   (`TCP_NODELAY`). The server now tells devices to send 8 kbit/s in 120 ms packets; it accepts any Opus as before.
   The app's side: `docs/push-to-talk.md`.
+- **Push-to-talk: nothing said is lost.** A device keeps each talk it records and uploads it in parts, resuming
+  after a break, when the server got only part of it live or when there was no connection at all: it then replaces
+  the partial recording, or is kept as a voice message. The gateway and the server's web server take the upload
+  (`PUT /mapvoice/upload/<id>`, in parts of 8 kB). Run the installer (or `./scripts/remote.sh setup`) again.
 
 - **Shared range cards on the map.** A range card shared from the app shows on the map in the browser as range card
   items, not plain markers: its targets as numbered dots, its observation point and sector, and in the Markers tab

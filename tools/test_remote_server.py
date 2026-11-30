@@ -323,10 +323,12 @@ class RemoteServerTest(unittest.TestCase):
         for prefix in ("/maps/", "/"):
             conf = self.rs.gateway_conf(prefix, "http://127.0.0.1:8080/", "8443", True)
             blocks = re.findall(r"    location ([^\n]*mapvoice[^\n]*) \{\n(.*?)\n    \}\n", conf, re.S)
-            self.assertEqual(["= /mapvoice/info", "= /mapvoice/clips", '~ "^/mapvoice/clips/[0-9a-f]{32}$"', "= /mapvoice/talk"],
-                             [match for match, _ in blocks])
+            self.assertEqual(["= /mapvoice/info", "= /mapvoice/clips", '~ "^/mapvoice/clips/[0-9a-f]{32}$"', "= /mapvoice/talk",
+                              '~ "^/mapvoice/upload/[0-9a-f]{32}$"'], [match for match, _ in blocks])
             for match, block in blocks:
-                self.assertIn("if ($request_method != GET) { return 405; }", block)
+                upload = "upload" in match
+                self.assertIn("if ($request_method !~ ^(GET|PUT)$) { return 405; }" if upload else "if ($request_method !~ ^(GET)$) { return 405; }", block)
+                self.assertIn("client_max_body_size 16k;" if upload else "client_max_body_size 1k;", block, "a talk's upload in parts of 8 kB")
                 self.assertIn("auth_request /_device;", block, "only paired devices")
                 self.assertIn('proxy_set_header X-Real-IP "";', block, "a device outside cannot pass for one at home")
                 self.assertIn("proxy_set_header X-Fieldmap-Fingerprint $ssl_client_fingerprint;", block)

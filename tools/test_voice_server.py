@@ -477,6 +477,84 @@ class VoiceServerTest(unittest.TestCase):
         for asked in ("bytes=0-9,20-29", "bytes=9-3", "items=0-9", "bytes=-"):     # all of it
             self.assertEqual(self.ask("GET", "/clips/" + clip_id, {**HOME, "Range": asked})[:2], (200, whole), asked)
 
+    # ---------- uploads ----------
+
+    def put(self, clip_id, data, offset, total=None, uid=A, name="Alpha", to="*", headers=HOME):
+        q = f"uid={uid}&name={name.replace(' ', '%20')}&to={to}&time=2026-01-31T12:00:00Z&total={len(data) if total is None else total}&offset={offset}"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("PUT", f"/upload/{clip_id}?{q}", body=data[offset:offset + 500] if total is None else data, headers=headers)
+        r = conn.getresponse()
+        body = json.loads(r.read())
+        conn.close()
+        return r.status, body
+
+    def test_voice_message_uploaded(self):
+        self.switch(True)
+        b = self.device(B, "Bravo", OTHER)
+        talk = self.vs.UPLOAD_MAGIC + b"".join(struct.pack("!H", len(PACKET)) + PACKET for _ in range(30))   # 0.6 s
+        clip_id = "ab" * 16
+        self.assertEqual(self.ask("GET", f"/upload/{clip_id}?uid={A}")[0], 404, "nothing of it yet")
+        self.assertEqual(self.put(clip_id, talk, 0), (200, {"have": 500, "done": False}))
+        self.assertEqual(self.put(clip_id, talk, 0), (409, {"have": 500}), "a part again")
+        self.assertEqual(self.ask("GET", f"/upload/{clip_id}?uid={A}")[1], {"have": 500, "done": False})
+        self.assertEqual(self.ask("GET", f"/upload/{clip_id}?uid={B}")[0], 403)
+        self.assertEqual(self.put(clip_id, talk, 500, uid=B, name="Bravo")[0], 403, "another device's")
+        self.assertEqual(self.put(clip_id, talk, 500)[1]["have"], 1000)
+        status, done = self.put(clip_id, talk, 1000)
+        self.assertEqual((status, done["have"], done["done"], done["clip"]["ms"], done["clip"]["name"]), (200, len(talk), True, 600, "Alpha"))
+        heard = b.expect("clip")["clip"]
+        self.assertEqual((heard["id"], heard["uploaded"], heard["time"]), (clip_id, True, "2026-01-31T12:00:00Z"))
+        self.assertEqual(self.ask("GET", "/clips/" + clip_id)[1][:4], b"OggS")
+        # Asked again (the answer was lost on the way): the same, once.
+        self.assertEqual(self.put(clip_id, talk, 1000), (200, done))
+        self.assertEqual(self.ask("GET", f"/upload/{clip_id}?uid={A}")[1], {"have": len(talk), "done": True})
+        self.assertEqual([c["id"] for c in self.ask("GET", f"/clips?for={B}")[1]["clips"]], [clip_id])
+
+    def test_upload_replaces_the_live_part(self):
+        self.switch(True)
+        a, b = self.device(A, "Alpha"), self.device(B, "Bravo", OTHER)
+        a.send({"type": "talk", "to": "*"})
+        clip_id = a.expect("granted")["id"]
+        for _ in range(20):
+            a.sound()
+        a.send({"type": "release"})
+        live = b.expect("clip")["clip"]
+        talk = self.vs.UPLOAD_MAGIC + b"".join(struct.pack("!H", len(PACKET)) + PACKET for _ in range(50))
+        self.assertEqual(self.put(clip_id, talk, 0, uid=B, name="Bravo", total=len(talk))[0], 403, "only the talker replaces it")
+        offset = 0
+        while offset < len(talk):
+            status, answer = self.put(clip_id, talk, offset)
+            self.assertEqual(status, 200)
+            offset = answer["have"]
+        whole = b.expect("clip")["clip"]
+        self.assertEqual((whole["id"], whole["ms"], whole.get("uploaded")), (clip_id, 1000, True))
+        self.assertGreater(whole["seq"], live["seq"])
+        self.assertEqual([(c["id"], c["ms"]) for c in self.ask("GET", f"/clips?for={B}")[1]["clips"]], [(clip_id, 1000)])
+
+    def test_upload_refused(self):
+        self.switch(True)
+        good = self.vs.UPLOAD_MAGIC + b"".join(struct.pack("!H", len(PACKET)) + PACKET for _ in range(30))
+        for i, (data, why) in enumerate(((b"NOTPTT" + good[6:], "not a talk"), (good[:-3], "cut short"),
+                                         (self.vs.UPLOAD_MAGIC + struct.pack("!H", 1) + b"\x48", "too short"),
+                                         (self.vs.UPLOAD_MAGIC + (struct.pack("!H", 2) + bytes([(11 << 3) | 3, 2])) * 600, "longer than 60 s"))):
+            clip_id = f"{i:032x}"
+            if len(data) > 500:
+                offset = 0
+                while offset + 500 < len(data):
+                    offset = self.put(clip_id, data, offset)[1]["have"]
+                status = self.put(clip_id, data, offset)[0]
+            else:
+                status = self.put(clip_id, data, 0)[0]
+            self.assertEqual(status, 400, why)
+            self.assertEqual(self.ask("GET", f"/upload/{clip_id}?uid={A}")[0], 404, "forgotten: " + why)
+        self.assertEqual(self.put("ef" * 16, b"x", 0, total=self.vs.MAX_UPLOAD + 1)[0], 413)
+        self.assertEqual(self.put("ef" * 16, bytes(self.vs.MAX_PART + 1), 0, total=self.vs.MAX_PART + 2)[0], 413)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("PUT", "/upload/" + "ef" * 16 + "?uid=" + A, body=b"x", headers=HOME)
+        self.assertEqual(conn.getresponse().status, 400, "no name, to, time, total, offset")
+        conn.close()
+        self.assertEqual(self.ask("PUT", "/clips/" + "ef" * 16)[0], 405)
+
     def test_no_delay(self):
         self.switch(True)
         a = self.device(A)

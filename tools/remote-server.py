@@ -290,7 +290,8 @@ def share_locations():
 
 
 # Push-to-talk (tools/voice-server.py), at /mapvoice/ as on the box's own web server: its state,
-# the WebSocket the voice goes over, and the recordings; never its admin part. The device check
+# the WebSocket the voice goes over, the recordings, and the upload of a talk recorded on a bad
+# link (the only one that takes PUT, in parts of 8 kB); never its admin part. The device check
 # runs when the WebSocket opens; the service closes one from outside at an idle moment every few
 # minutes, so that it runs again (see CHECK_AGAIN there).
 VOICE_PATHS = (("= /mapvoice/info", ""), ("= /mapvoice/clips", ""), ('~ "^/mapvoice/clips/[0-9a-f]{32}$"', ""),
@@ -299,7 +300,7 @@ VOICE_PATHS = (("= /mapvoice/info", ""), ("= /mapvoice/clips", ""), ('~ "^/mapvo
         proxy_set_header Connection "upgrade";
         proxy_buffering off;
         proxy_send_timeout 90;
-"""))
+"""), ('~ "^/mapvoice/upload/[0-9a-f]{32}$"', ""))
 
 
 def voice_locations():
@@ -307,13 +308,14 @@ def voice_locations():
     devices only, told which certificate asks."""
     out = ""
     for match, extra in VOICE_PATHS:
+        upload = "upload" in match
         out += f"""    location {match} {{
-        if ($request_method != GET) {{ return 405; }}
+        if ($request_method !~ ^({"GET|PUT" if upload else "GET"})$) {{ return 405; }}
         auth_request /_device;
         limit_req zone=fieldmap_req burst=400 nodelay;
         limit_req zone=fieldmap_share burst=40 nodelay;
         limit_req_status 429;
-        client_max_body_size 1k;
+        client_max_body_size {"16k" if upload else "1k"};
         rewrite ^/mapvoice(/.*)$ $1 break;
         proxy_pass http://unix:/run/fieldmap-voice/voice.sock;
         proxy_set_header X-Real-IP "";
