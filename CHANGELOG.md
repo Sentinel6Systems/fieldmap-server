@@ -2,6 +2,10 @@
 
 ## Since v1.0.0
 
+- **Route cache on Debian's nginx.** `install-nginx.sh` makes `/var/cache/nginx`, which Debian's and Raspberry Pi
+  OS's nginx do not have; without it nginx refused the route cache and routes were worked out every time. When
+  nginx still refuses it, the installer now shows nginx's own reason. Run `sudo ./scripts/install-nginx.sh` again.
+
 - **Push-to-talk in Codec 2.** A device may send a transmission (or an upload) in Codec 2, at 1600 or 700 bit/s,
   instead of Opus: a fifth or a tenth of the data, for the worst links. The codec is chosen per transmission and
   given to the listeners; Codec 2 recordings are kept as `.c2` files, which the app plays itself. The server

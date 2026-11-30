@@ -366,6 +366,9 @@ if [ "$NGINX_DIR" != /etc/nginx/conf.d ] && nginx -T 2>/dev/null | grep -qE '^[[
         OLD_CACHE_CONF=""
         if [ -f "$CACHE_CONF" ]; then OLD_CACHE_CONF="$(mktemp)"; cp -p "$CACHE_CONF" "$OLD_CACHE_CONF"; fi
         install -m 644 pi/nginx/route-cache-http.conf "$CACHE_CONF"
+        # nginx makes only the store's own folder: its parent must be there. Debian's nginx keeps
+        # its files in /var/lib/nginx and has no /var/cache/nginx.
+        install -d -m 755 /var/cache/nginx
         if nginx -t >/dev/null 2>&1; then
             ROUTE_CACHE=yes
             changed "$CACHE_CONF"
@@ -373,8 +376,10 @@ if [ "$NGINX_DIR" != /etc/nginx/conf.d ] && nginx -T 2>/dev/null | grep -qE '^[[
             ROUTE_CACHE=yes
             echo "nginx refused the new route cache in $CACHE_CONF; the one there before is kept."
         else
+            why="$(nginx -t 2>&1 | grep -m1 -E '\[(emerg|crit)\]' || true)"
             rm -f "$CACHE_CONF"
             echo "nginx refused the route cache in $CACHE_CONF; routes are not kept."
+            [ -z "$why" ] || echo "  nginx says: $why"
         fi
         [ -z "$OLD_CACHE_CONF" ] || rm -f "$OLD_CACHE_CONF"
     fi
