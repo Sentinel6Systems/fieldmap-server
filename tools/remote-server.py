@@ -1526,8 +1526,6 @@ class Handler(BaseHTTPRequestHandler):
         """The Devices page, and the shared look and header beside it."""
         # The Devices page and Admin's Remote Access and Services pages are one file (it tells them apart).
         name = "index.html" if path in ("/", "", "/remote.html", "/services.html") else path.lstrip("/")
-        if name == "join.html" and path != "join.html":
-            return self.send(404, {"error": "Not found."})
         file = os.path.join(PAGE, name)
         if not os.path.isfile(file):
             file = os.path.join(SHARED, name)
@@ -1569,7 +1567,7 @@ class Handler(BaseHTTPRequestHandler):
                             "isolation": isolation_report()},
                 "forwarding": {**forwarding(), "port": gateway_port(), "boxAddress": portmap.lan_ipv4() or "",
                                "changingTo": load_settings().get("changingPort") if load_settings().get("changingPort") != gateway_port() else None},
-                "serverName": server_name(), "defaults": defaults(),
+                "defaults": defaults(),
                 "endpoints": endpoints(), "reach": report(), "phones": len(load_devices()), "app": app()}
 
     def do_GET(self):
@@ -1727,10 +1725,9 @@ class Handler(BaseHTTPRequestHandler):
         """A device with a join code (POST /join): the server's name and team defaults, and,
         while remote access is on, its certificate: it is then paired. Not asked for the box's
         access code (REMOTE_PIN): the join code is the owner's word for this one device."""
-        address = self.headers.get("X-Real-IP") or "box"
-        why = take_code(body.get("code"), address)
+        why = take_code(body.get("code"), self.address_string())
         if why == "locked":
-            return self.send(429, {"error": "Too many incorrect join codes from this device. Wait 10 minutes, then try again.",
+            return self.send(429, {"error": "Too many incorrect join codes from this device. Wait %d minutes, then try again." % (JOIN_WRONG[2] // 60),
                                    "reason": "locked"})
         if why:
             return self.send(403, {"error": "This join code is not valid. It may have expired or been used. Ask for a new one.",
@@ -1749,7 +1746,7 @@ class Handler(BaseHTTPRequestHandler):
             with open(CA_CRT) as f:
                 ca = f.read()
             answer.update(paired=True, id=device["id"], name=device["name"], certificate=device["certificate"],
-                          ca=ca, gatewayName=gateway_name(), endpoints=endpoints())
+                          ca=ca, gatewayName=gateway_name(), endpoints=endpoints(), reach=report())
             block = netbird_block()
             if block:                   # the other way in; the key in it is for this device only
                 answer["netbird"] = block

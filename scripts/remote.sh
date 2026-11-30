@@ -40,7 +40,7 @@
 #
 # Settings, in .env (see .env.example), all optional:
 #   REMOTE_PORT            the gateway's port on this machine (chosen at random by the first setup)
-#   REMOTE_PIN             a code that pairing then asks for
+#   REMOTE_PIN             a code that making a join code then asks for
 #   REMOTE_ADDRESS         host:port of the gateway from outside that you set up yourself
 #   REMOTE_DIRECT=off      do not ask the router to open a port
 #   REMOTE_FIREWALL=off    no firewall on the box

@@ -114,7 +114,7 @@ see [Tile addresses](../docs/reference.md#tile-addresses-for-tak-and-other-apps)
    adds `pi/nginx/mapremote-nginx.conf`, the `fieldmap-remote`, `fieldmap-share` and `fieldmap-voice` services, the gateway container, and a
    firewall table of its own (`fieldmap_guard`). `sudo REMOTE=no ./scripts/install-nginx.sh` leaves remote access out,
    and still puts up the firewall (see [Firewall](../docs/reference.md#firewall)). If strangers could join the network
-   while pairing is open (an open hotspot), set `REMOTE_PIN` in `.env`.
+   (an open hotspot), set `REMOTE_PIN` in `.env`.
 
 ## Notes
 

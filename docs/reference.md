@@ -761,7 +761,7 @@ remote gateway.
 ## Remote access options and commands
 
 ```
-REMOTE_PIN=<code>                      # pairing, and removing a device, ask for this code too
+REMOTE_PIN=<code>                      # making a join code, removing a device and changing a setting ask for this code
 REMOTE_ADDRESS=tak.example.com:8443    # an address of your own: a port you forwarded, a name of yours
 REMOTE_DIRECT=off                      # do not ask the router for anything
 REMOTE_FIREWALL=off                    # no firewall on the server (for a server that serves other things from outside)
@@ -783,7 +783,6 @@ routes to the route service directly (`fieldmap-brouter:17777`, or `127.0.0.1:17
 
 ```bash
 ./scripts/remote.sh status          # can devices reach the server from outside, and how
-./scripts/remote.sh pair            # open pairing for ten minutes
 ./scripts/remote.sh devices         # the paired devices
 ./scripts/remote.sh remove <id>     # lock one out, at once
 ./scripts/remote.sh netbird-forget  # take NetBird off the server: the container, the setup key, the server's NetBird identity (the page's Remove NetBird Connection)
