@@ -396,7 +396,7 @@ Three **Admin** pages set up devices:
 - **Remote Access** (optional): the **Remote Connectivity** switch and how devices reach the server from the
   internet. Only for using the server away from its local network.
 - **Services:** the switches for **Location Sharing and Messages** and **Push-to-Talk**, and the **Team Defaults**
-  new devices start with.
+  new devices start with (off until you set them).
 - **Devices:** in numbered steps, **Android App**, **Add Device** (a join code for each device) and **Paired Devices**.
 
 Devices on the local network need only the app and, for sharing and [messages](#messages), the switch on

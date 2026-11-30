@@ -21,7 +21,8 @@
   (and the Admin pages), not the device. Incorrect codes are limited per address and overall.
 - **Team Defaults** on Admin › Services: whether new devices start with location sharing and push-to-talk on, and
   their Voice Quality (High, Medium, Low: Codec 2 at 3200, 1600, 700 bit/s). Given to a device when it joins, and in
-  `/mapremote/info`. Advice to the app only: the services' own switches are unchanged.
+  `/mapremote/info`. Both off, and Medium, until the owner sets them. Advice to the app only: the services' own
+  switches are unchanged.
 
 - **Route cache on Debian's nginx.** `install-nginx.sh` makes `/var/cache/nginx`, which Debian's and Raspberry Pi
   OS's nginx do not have; without it nginx refused the route cache and routes were worked out every time. When

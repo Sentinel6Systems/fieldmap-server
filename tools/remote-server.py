@@ -856,11 +856,12 @@ def use_code(text, name, paired):
 
 def defaults():
     """What a new device starts with (Admin, Services): advice to the app, which the user still
-    chooses once. The services' own switches are theirs (share-server, voice-server)."""
+    chooses once. Off until the owner sets them. The services' own switches are theirs
+    (share-server, voice-server)."""
     d = load_settings().get("defaults")
     d = d if isinstance(d, dict) else {}
     quality = d.get("voiceQuality")
-    return {"sharing": d.get("sharing") is not False, "pushToTalk": d.get("pushToTalk") is not False,
+    return {"sharing": d.get("sharing") is True, "pushToTalk": d.get("pushToTalk") is True,
             "voiceQuality": quality if quality in VOICE_QUALITY else "medium"}
 
 

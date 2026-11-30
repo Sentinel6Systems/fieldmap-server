@@ -175,7 +175,7 @@ class RemoteServerTest(unittest.TestCase):
         self.assertEqual(self.rs.gateway_name(), answer["gatewayName"])
         self.assertIn("BEGIN CERTIFICATE", answer["ca"])
         self.assertIn("BEGIN CERTIFICATE", answer["certificate"])
-        self.assertEqual({"sharing": True, "pushToTalk": True, "voiceQuality": "medium"}, answer["defaults"])
+        self.assertEqual({"sharing": False, "pushToTalk": False, "voiceQuality": "medium"}, answer["defaults"], "off until the owner sets them")
         self.assertEqual(self.rs.server_name(), answer["server"]["name"])
         self.assertEqual(["Alpha"], [d["name"] for d in self.rs.load_devices()])
         self.assertEqual({"seconds": answer and self.rs.code_state(code)["seconds"], "joined": "Alpha", "paired": True},
@@ -258,7 +258,7 @@ class RemoteServerTest(unittest.TestCase):
         self.assertEqual({"name": self.rs.server_name(), "app": False}, self.get("/join/info").body)
         self.assertEqual(200, self.get("/join/fieldmap.css").status)
         self.assertEqual(200, self.get("/qrcode.js").status)
-        changed = self.post("/defaults", {"sharing": False, "voiceQuality": "low"})
+        changed = self.post("/defaults", {"pushToTalk": True, "voiceQuality": "low"})
         self.assertEqual({"sharing": False, "pushToTalk": True, "voiceQuality": "low"}, changed.body["defaults"])
         self.assertEqual(400, self.post("/defaults", {"voiceQuality": "loud"}).status)
         self.assertEqual("low", self.get("/info").body["defaults"]["voiceQuality"])
