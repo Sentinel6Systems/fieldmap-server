@@ -14,10 +14,10 @@
 # with nothing new changes nothing.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+. "$REPO/scripts/common.sh"   # die, setting, changed, sum_of, stamp, stamp_save, as_user, as_owner, check
 USER_NAME="${1:?usage: pause-setup.sh <user the Map Builder runs as>}"
 [ "$(id -u)" -eq 0 ] || { echo "Error: run this as root." >&2; exit 1; }
 id "$USER_NAME" >/dev/null 2>&1 || { echo "Error: no user $USER_NAME." >&2; exit 1; }
-changed() { echo "Changed: $1"; if [ -n "${FIELDMAP_CHANGES:-}" ]; then echo "$1" >> "$FIELDMAP_CHANGES"; fi; }
 HELPER=/usr/local/lib/fieldmap-server/pause-services
 SUDOERS=/etc/sudoers.d/fieldmap-pause
 UNIT=/etc/systemd/system/fieldmap-build-restore.service

@@ -36,27 +36,13 @@
 # Comments only: nothing from outside (remote access off, or on the local network only).
 set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+. "$REPO_DIR/scripts/common.sh"   # die, setting, changed, sum_of, stamp, stamp_save, as_user, as_owner, check
 TABLE="inet fieldmap_guard"
-
-# A setting from .env; the default when .env does not name it. Named but empty stays empty.
-setting() {
-    local line
-    line="$(grep -E "^$1=" "$REPO_DIR/.env" 2>/dev/null | tail -1 || true)"
-    [ -n "$line" ] || { echo "$2"; return; }
-    line="${line#*=}"
-    line="${line%\"}"; line="${line#\"}"; line="${line%\'}"; line="${line#\'}"
-    echo "$line"
-}
 [ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo)." >&2; exit 1; }
 # The data folder: data/ here, or FIELDMAP_DATA (install-nginx.sh keeps it in .env).
 DATA="$(setting FIELDMAP_DATA "")"
 DATA="${FIELDMAP_DATA:-${DATA:-$REPO_DIR/data}}"
 PORTS_FILE="$(setting FIELDMAP_PORTS_FILE "")"
-# What this run changed, for install-nginx.sh's summary (FIELDMAP_CHANGES: a file it reads).
-changed() {
-    echo "Changed: $1"
-    if [ -n "${FIELDMAP_CHANGES:-}" ]; then echo "$1" >> "$FIELDMAP_CHANGES"; fi
-}
 # The rules as this script last wrote them: written again only when they differ, or when the
 # table is gone.
 LAST=/run/fieldmap-firewall.nft

@@ -43,7 +43,7 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_DIR"
 trap 'echo "install.sh: FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
-die() { echo "Error: $*" >&2; exit 1; }
+. "$REPO_DIR/scripts/common.sh"   # die, setting, changed, sum_of, stamp, stamp_save, as_user, as_owner, check
 
 ARGS=("$@")
 BUILDER=yes
@@ -74,22 +74,6 @@ if [ -z "${FIELDMAP_CHANGES:-}" ] || [ ! -f "$FIELDMAP_CHANGES" ]; then
     : > "$FIELDMAP_CHANGES"
 fi
 export FIELDMAP_CHANGES FIELDMAP_CHANGES_DIR="${FIELDMAP_CHANGES_DIR:-}"
-changed() { echo "Changed: $1"; echo "$1" >> "$FIELDMAP_CHANGES"; }
-# The last run's sums of what goes into each part, to tell whether it changed since.
-STATE=/var/lib/fieldmap-server
-stamp() { $SUDO cat "$STATE/$1" 2>/dev/null || true; }
-stamp_save() { $SUDO mkdir -p "$STATE" && echo "$2" | $SUDO tee "$STATE/$1" >/dev/null; }
-sum_of() { { { find "$@" -type f -print0 2>/dev/null || true; } | sort -z | xargs -0r sha256sum; } | sha256sum | cut -c1-64; }
-
-# From .env, as Docker Compose and admin.sh read it. Arguments: NAME DEFAULT
-setting() {
-    local value=""
-    if [ -f .env ]; then
-        value="$(grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true)"
-        value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
-    fi
-    echo "${value:-$2}"
-}
 [ -z "$(setting FIELDMAP_NGINX_DIR "")" ] ||
     die ".env names FIELDMAP_NGINX_DIR: this folder was installed beside the machine's own nginx. Update it with: sudo ./scripts/install-nginx.sh"
 
@@ -343,12 +327,6 @@ echo "== Checks (through the web front on port $WEB_PORT)"
 code() { curl -s -o /dev/null -m 20 -w '%{http_code}' "$1" || true; }
 WEB="http://127.0.0.1:$WEB_PORT"
 FAILED=()
-# Arguments: address, the answers that are right, what it is.
-check() {
-    local got; got="$(code "$1")"
-    if [[ " $2 " == *" $got "* ]]; then echo "  ok    $got  $1  ($3)"
-    else echo "  FAIL  $got  $1  ($3; expected $2)" >&2; FAILED+=("$1"); fi
-}
 # The tile server needs a little while after a (re)start.
 for _ in $(seq 60); do [ "$(code "$WEB/styles.json")" = 200 ] && break; sleep 2; done
 check "$WEB/styles.json" 200 "tile server, through the web front"

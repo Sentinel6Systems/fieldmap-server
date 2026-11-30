@@ -37,7 +37,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 trap 'echo "install-nginx.sh: FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
-die() { echo "Error: $*" >&2; exit 1; }
+. "$REPO/scripts/common.sh"   # die, setting, changed, sum_of, stamp, stamp_save, as_user, as_owner, check
 [ "$(id -u)" -eq 0 ] || die "run this as root: sudo $0"
 export DEBIAN_FRONTEND=noninteractive
 # Ubuntu's needrestart restarts no service after a package install of this script.
@@ -49,25 +49,8 @@ apt-get() { command apt-get -o DPkg::Lock::Timeout=300 "$@"; }
 FIELDMAP_CHANGES="$(mktemp)"
 export FIELDMAP_CHANGES
 trap 'rm -f "$FIELDMAP_CHANGES"' EXIT
-changed() { echo "Changed: $1"; echo "$1" >> "$FIELDMAP_CHANGES"; }
-# The last run's sums of what goes into each part, to tell whether it changed since.
-STATE=/var/lib/fieldmap-server
 mkdir -p "$STATE"
-stamp() { cat "$STATE/$1" 2>/dev/null || true; }
-stamp_save() { echo "$2" > "$STATE/$1"; }
-sum_of() { { { find "$@" -type f -print0 2>/dev/null || true; } | sort -z | xargs -0r sha256sum; } | sha256sum | cut -c1-64; }
-
-# From .env; the default when it is not there, or empty.
-setting() {
-    local value=""
-    if [ -f .env ]; then
-        value="$(grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true)"
-        value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
-    fi
-    echo "${value:-$2}"
-}
 REPO_OWNER="$(stat -c %U "$REPO")"
-as_user() { local user="$1"; shift; if [ "$(id -un)" = "$user" ]; then "$@"; else sudo -u "$user" "$@"; fi; }
 # Writes NAME=VALUE into .env (which stays its owner's), in place of the line there.
 env_set() {
     [ "$(setting "$1" "")" = "$2" ] && return 0
@@ -422,12 +405,6 @@ fi
 echo "== Checks (through nginx on 127.0.0.1, as $SERVER_NAME)"
 code() { curl -s -o /dev/null -m 20 -w '%{http_code}' -H "Host: $SERVER_NAME" "http://127.0.0.1$1" || true; }
 FAILED=()
-# Arguments: address, the answers that are right, what it is.
-check() {
-    local got; got="$(code "$1")"
-    if [[ " $2 " == *" $got "* ]]; then echo "  ok    $got  $1  ($3)"
-    else echo "  FAIL  $got  $1  ($3; expected $2)" >&2; FAILED+=("$1"); fi
-}
 # The tile server needs a little while after a (re)start.
 for _ in $(seq 60); do [ "$(code /maps/styles.json)" = 200 ] && break; sleep 2; done
 check /maps/styles.json 200 "tile server"

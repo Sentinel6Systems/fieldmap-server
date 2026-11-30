@@ -13,22 +13,13 @@
 #   APP_REPO           <owner>/<repo> on GitHub whose latest release carries the app
 set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-
-setting() {
-    local value=""
-    if [ -f "$REPO_DIR/.env" ]; then
-        value="$(grep -E "^$1=" "$REPO_DIR/.env" | tail -1 | cut -d= -f2- || true)"
-        value="${value%\"}"; value="${value#\"}"; value="${value%\'}"; value="${value#\'}"
-    fi
-    echo "${value:-$2}"
-}
+. "$REPO_DIR/scripts/common.sh"   # die, setting, changed, sum_of, stamp, stamp_save, as_user, as_owner, check
 
 # The files belong to the user the services run as (FIELDMAP_USER, which install-nginx.sh may set),
 # or to the owner of this folder, whoever runs the script. They are in data/app, or in app/ of
 # FIELDMAP_DATA.
 OWNER="$(setting FIELDMAP_USER "$(stat -c %U "$REPO_DIR")")"
 APP_DIR="$(setting FIELDMAP_DATA "$REPO_DIR/data")/app"
-as_owner() { if [ "$(id -un)" = "$OWNER" ]; then "$@"; else sudo -u "$OWNER" "$@"; fi; }
 tool() { as_owner env APP_DIR="$APP_DIR" APP_REPO="$(setting APP_REPO "")" python3 "$REPO_DIR/tools/app-file.py" "$@"; }
 
 case "${1:-}" in
