@@ -240,6 +240,22 @@ class ShareServerTest(unittest.TestCase):
         self.assertEqual([], self.ask("GET", "/messages?for=test-phone-0002").body["messages"], "done with")
         self.assertEqual(["test-msg-0001"], self.ask("GET", "/messages?for=" + UID).body["delivered"])
 
+    def test_state_says_when_there_is_something_new_in_the_messages(self):
+        seq = lambda: self.ask("GET", "/state").body["messageSeq"]  # noqa: E731
+        start = seq()
+        self.assertEqual(start, self.ask("GET", "/messages?for=" + UID).body["seq"])
+        sent = self.ask("POST", "/messages", self.message(to="*")).body["seq"]
+        self.assertEqual(sent, seq(), "a new message")
+        self.ask("POST", "/messages", self.message(to="*"))
+        self.assertEqual(sent, seq(), "the same one again: nothing new")
+        self.ask("POST", "/messages/delivered", {"ids": ["test-msg-0001"], "by": "test-phone-0002"})
+        moved = seq()
+        self.assertGreater(moved, sent, "somebody has it now (group delivery)")
+        self.assertEqual(moved, self.ask("GET", "/messages?for=" + UID).body["seq"])
+        self.assertEqual([], self.ask("GET", f"/messages?for=test-phone-0002&since={sent}").body["messages"], "since still works")
+        self.ask("POST", "/messages/delivered", {"ids": ["test-msg-0001"], "by": "test-phone-0002"})
+        self.assertEqual(moved, seq(), "told again: nothing new")
+
     def test_a_message_to_everybody_reaches_all_but_its_sender_and_the_same_one_twice_is_kept_once(self):
         first = self.ask("POST", "/messages", self.message(to="*")).body["seq"]
         self.assertEqual(first, self.ask("POST", "/messages", self.message(to="*")).body["seq"])

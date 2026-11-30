@@ -2,6 +2,9 @@
 
 ## Since v1.0.0
 
+- **Fewer message requests.** `GET /mapshare/state` carries `messageSeq`, the `seq` of `GET /mapshare/messages`,
+  which now also moves when a message is delivered: the app asks for its messages only when it moved.
+
 - **One shared module for the device services.** What the sharing, push-to-talk and remote access services had
   copied three times (who is local, rate limits, the JSON plumbing, files written to the disk at once) is now
   `tools/servicekit.py`. Remote access now also waits until its files are on the disk before it goes on, and

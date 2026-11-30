@@ -447,12 +447,14 @@ def delete_marker(marker_id):
 
 def state(since=None):
     """What a device asks for every few seconds: every position, and the shared markers. With
-    `since`, a rev this box gave out and still knows what came after, only what changed."""
+    `since`, a rev this box gave out and still knows what came after, only what changed.
+    "messageSeq": the "seq" GET /messages answers, which moves on every new message and every
+    delivery: a device asks for its messages only when it moved."""
     with lock:
         drop_stale()
         now = clock()
         full = since is None or since > rev or since < floor
-        return {"rev": rev, "full": full,
+        return {"rev": rev, "full": full, "messageSeq": fresh_messages()["seq"],
                 "positions": [{**p["position"], "age": int(now - p["at"])} for p in positions.values()],
                 "markers": [m["feature"] for m in markers.values() if full or m["rev"] > since],
                 "removed": [] if full else [i for i, r in removed if r > since]}
@@ -593,11 +595,13 @@ def deliver(ids, by):
                     and by not in box["seen"].get(m["id"], [])]
             if not done and not seen:
                 return
-            data = json.dumps({**box, "list": [m for m in box["list"] if m["id"] not in done],
+            # The seq moves too: a device that watches it (messageSeq in /state) asks again.
+            data = json.dumps({**box, "seq": box["seq"] + 1, "list": [m for m in box["list"] if m["id"] not in done],
                                "delivered": {**box["delivered"], **done},
                                "seen": {**box["seen"], **{i: box["seen"].get(i, []) + [by] for i in seen}}}).encode()
         save_messages(data)
         with lock:
+            messages["seq"] += 1
             messages["list"] = [m for m in messages["list"] if m["id"] not in done]
             messages["delivered"].update(done)
             for i in seen:

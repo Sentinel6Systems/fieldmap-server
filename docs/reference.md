@@ -796,7 +796,7 @@ routes to the route service directly (`fieldmap-brouter:17777`, or `127.0.0.1:17
 |---|---|
 | `GET /mapshare/info` | whether sharing is on, and how often to ask |
 | `POST /mapshare/position`, `POST /mapshare/leave` | its own position; and to be gone from the others at once |
-| `GET /mapshare/state?since=<rev>` | everybody's position, and the shared markers that changed |
+| `GET /mapshare/state?since=<rev>` | everybody's position, the shared markers that changed, and `messageSeq` (moves when a message comes or is delivered) |
 | `PUT` and `DELETE /mapshare/markers/<id>` | a shared marker (a GeoJSON point, as the print tool's drawings file has them) |
 
 The messages are short JSON, with the same ideas as TAK's Cursor on Target (an id, a name, a time, a point,
