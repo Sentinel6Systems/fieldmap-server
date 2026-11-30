@@ -7,7 +7,6 @@
 # Usage:
 #   ./scripts/remote.sh setup          set it up, or bring it up to date (run by the installers)
 #   ./scripts/remote.sh status         can phones reach the box from outside, and how
-#   ./scripts/remote.sh pair           open pairing for ten minutes (same as the Devices page button)
 #   ./scripts/remote.sh devices        the paired phones
 #   ./scripts/remote.sh remove <id>    lock one out
 #   ./scripts/remote.sh netbird-forget take NetBird off the box: its setup key and its place in the NetBird network
@@ -121,8 +120,6 @@ export REMOTE_PUBLISH="$REMOTE_PORT"
 
 server() { as_owner env "${DIRS[@]}" REMOTE_PIN="$(setting REMOTE_PIN "")" REMOTE_ADDRESS="$(setting REMOTE_ADDRESS "")" \
     REMOTE_PORT="$REMOTE_PORT" REMOTE_DIRECT="$(setting REMOTE_DIRECT on)" python3 tools/remote-server.py "$@"; }
-# The running service, through its socket: the same requests the Maps page makes.
-ask() { curl -fsS -m 10 --unix-socket "$DATA/remote/run/remote.sock" "http://box/$1" "${@:2}"; }
 
 # A systemd unit from systemd/, with this folder, the data folder and the user filled in; written
 # only when it differs from the installed one (then UNITS_CHANGED=yes).
@@ -344,11 +341,11 @@ for _ in range(200):
     echo
     if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("enabled") is True else 1)' \
         "$DATA/remote/settings.json" 2>/dev/null; then
-        echo "Remote connectivity is enabled. To pair a device, open Admin > Devices on the local network;"
+        echo "Remote connectivity is enabled. To add a device, open Admin > Devices on the local network and click Add Device;"
         echo "to disable it, Admin > Remote Access."
     else
         echo "Remote connectivity is disabled. To enable it, open Admin > Remote Access on the local network and"
-        echo "click Enable. Pairing mode then starts for 10 minutes: in the Fieldmap app, tap Menu > Server > Pair Device."
+        echo "click Enable. Then add each device under Admin > Devices > Add Device."
     fi
     echo "Location sharing and messages are enabled separately under Admin > Services (disabled by default)."
     echo "Push-to-talk too, in its own section on the same page (disabled by default)."
@@ -364,11 +361,6 @@ status)
     echo "Gateway:        $(docker inspect -f '{{.State.Status}}' fieldmap-remote 2>/dev/null || echo 'not started')"
     echo "NetBird client: $(docker inspect -f '{{.State.Status}}' fieldmap-netbird 2>/dev/null | grep . || echo 'not on this box')"
     echo "Firewall:       $(systemctl is-active fieldmap-firewall.timer 2>/dev/null | sed 's/^active$/on/;s/^inactive$/off/' || true)"
-    ;;
-
-pair)
-    ask pairing -H 'Content-Type: application/json' -d '{"open": true}' >/dev/null
-    echo "Pairing mode is active for 10 minutes. In the Fieldmap app, on the local network: Menu > Server > Pair Device."
     ;;
 
 devices) server devices ;;

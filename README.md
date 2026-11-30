@@ -76,6 +76,8 @@ git pull
 
 - Map data: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL)
 - Tile schema and base styles: [OpenMapTiles](https://openmaptiles.org/) (BSD / CC-BY)
+- QR code on the Devices page: [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 1.4.4 by
+  Kazuhiko Arase (MIT), kept as `phones/qrcode.js`. "QR Code" is a registered trademark of DENSO WAVE INCORPORATED.
 - Radio formulas: ITU-R P.525 (free-space loss) and P.526 (Fresnel zone, single knife-edge diffraction)
 - Elevation data: © ESA, [Copernicus DEM GLO-30](https://spacedata.copernicus.eu/collections/copernicus-digital-elevation-model).
   Contours, hillshade and elevation tiles are produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus

@@ -7,11 +7,12 @@ reachable from outside through its own router: no account, no outside service.
 
 How it works:
   * The box is its own certificate authority (made by `init`, kept in data/remote/).
-  * Pairing: on the box's network the app asks to be let in (`POST /enrol` with a public key
-    whose private half never leaves the phone) and gets a certificate for that key. Only
-    requests from the local network are answered (see lan()), and only while pairing is
-    open: for ten minutes after someone switches remote access on, or presses "Pair a
-    device", on the box's Devices page (phones/, at /phones/).
+  * Joining: the owner presses "Add Device" on the box's Devices page (phones/, at /phones/)
+    and gets a join code for one device, for ten minutes (a QR code, a link to the join page
+    /join/, and the code to type). On the box's network the app sends it (`POST /join`) with a
+    public key whose private half never leaves the phone, and gets the server's team defaults
+    and, while remote access is on, a certificate for that key: it is then paired. Only
+    requests from the local network are answered (see lan()). See "join codes" below.
   * Off by default: until someone switches it on on the Remote Access page (Admin;
     /phones/remote.html, the same file as the Devices page), nothing outside can
     reach the box, the router is not asked for anything, and no phone can pair
@@ -40,7 +41,8 @@ How it works:
 
 Who may ask what:
   * through the box's web server, which puts the caller's address in X-Real-IP: only
-    callers on the local network (see lan()), for /info, /devices, /pairing, /remove, /enrol;
+    callers on the local network (see lan()), for /info, /devices, /join-codes, /join, /remove,
+    and the join page (/join/);
   * with no X-Real-IP at all: the gateway (/check, and /gateway/netbird for a paired device)
     and programs on the box itself.
 
@@ -49,10 +51,11 @@ Python's standard library and the `openssl` and `ip` commands only.
   remote-server.py init [--prefix /maps/] [--upstream http://127.0.0.1:8080/] [--listen 8443] [--ipv6]
                        [--router http://127.0.0.1:17777]
   remote-server.py serve [--port 8092] [--host 127.0.0.1]     also always on data/remote/run/remote.sock
-  remote-server.py devices | remove <id> | pair | status
+  remote-server.py devices | remove <id> | status
 
 Settings in the environment (scripts/remote.sh reads them from .env):
-  REMOTE_PIN         a code that pairing, opening pairing and removing a phone then ask for
+  REMOTE_PIN         a code that the Devices and Admin pages then ask for, to make a join code,
+                     remove a device or change a setting
   REMOTE_ADDRESS     host:port of the gateway from outside that you set up yourself (a port you
                      forwarded, a name of your own); offered to the phones before the others
   REMOTE_PORT        the gateway's port on this machine (scripts/remote.sh setup picks one at random)
@@ -117,7 +120,12 @@ ENROLS_PER_HOUR = 30
 DEVICE_DAYS = 1825
 SERVER_DAYS = 3650
 CA_DAYS = 7300
-PAIRING_SECONDS = 600           # how long "Pair a device" keeps pairing open
+JOIN_SECONDS = 600              # how long a join code is good for
+JOIN_OPEN = 10                  # join codes open at once
+JOIN_WRONG = (5, 600, 600)      # wrong codes from one address in so many seconds that lock it out for so long
+JOIN_WRONG_ALL = 20             # wrong codes from anywhere in JOIN_WRONG's seconds that close every open code
+JOIN_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"     # Crockford's base 32: no I, L, O, U
+VOICE_QUALITY = ("high", "medium", "low")              # Codec 2 at 3200, 1600, 700C (tools/voice-server.py)
 IDLE_DAYS = 90                  # switched on, with no phone from outside this long: off by itself
 REACH_EVERY = 900               # how often the router is asked again
 SEEN_EVERY = 600                # how often "last used from outside" is written down
@@ -127,7 +135,9 @@ NETBIRD_START = 300             # how long a first start may take (it downloads 
 
 lock = threading.Lock()
 recent_enrols = []
-pairing_until = 0.0
+join_codes = {}                 # code -> {"until", "joined", "paired", "used"}
+wrong_codes = {}                # address -> the moments it sent a wrong code
+locked_out = {}                 # address -> until when
 last_seen = {}                  # device id -> time it last came in from outside, not written yet
 last_way = {}                   # device id -> {"direct" | "netbird": time}, not written yet
 last_nb_address = {}            # device id -> the NetBird address it last came from, not written yet
@@ -710,16 +720,14 @@ def set_enabled(on, reason=""):
     """Off is complete isolation: no pairing, no device let in, the router's port closed, and the
     box's own firewall shuts the gateway's port (scripts/firewall.sh reads this file, and
     fieldmap-firewall.path applies it as soon as it changes). The paired phones are kept for
-    when it is switched on again. Switching on also opens pairing: one press, then the phone."""
+    when it is switched on again."""
     if on:
         save_settings(enabled=True, since=int(time.time()), offReason="")
     else:
         save_settings(enabled=False, offReason=reason)
     if on:
-        open_pairing()
         threading.Thread(target=check_router, daemon=True).start()
     else:
-        close_pairing()
         threading.Thread(target=release_router, daemon=True).start()
     netbird_follow()                # NetBird runs only while remote access is on
 
@@ -752,21 +760,126 @@ def release_router(problem="switched-off"):
     write_private(REACH, json.dumps({"checked": int(time.time()), "ipv4": {}, "ipv6": {}, "problem": problem}).encode())
 
 
-# ---------- pairing ----------
+# ---------- join codes ----------
 
-def pairing_left():
-    return max(0, int(pairing_until - time.time()))
+# The owner's "Add Device" makes a code for one device: 8 characters of Crockford's base 32
+# (about 40 bits), good for ten minutes and one use, kept in memory only (a restart ends them).
+# It goes to the device as a QR code or link to the join page (/join/#CODE: in the part after
+# "#", which a browser never sends, so no log holds it) or read out to be typed. Wrong codes
+# are limited per address and overall (a wrong code does not say which code it was meant to be),
+# so guessing on the local network gets nowhere. A code is never written to the journal.
+
+def normal_code(text):
+    """A code as typed: any case, with spaces, a hyphen or anything else that is not a letter or digit
+    between, O for 0 and I or L for 1."""
+    code = re.sub(r"[^A-Za-z0-9]", "", str(text or "")).upper().replace("O", "0").replace("I", "1").replace("L", "1")
+    return code if len(code) == 8 and all(c in JOIN_ALPHABET for c in code) else ""
 
 
-def open_pairing(seconds=PAIRING_SECONDS):
-    global pairing_until
-    if enabled():
-        pairing_until = time.time() + seconds
+def forget_codes(now):
+    for code in [c for c, j in join_codes.items() if j["until"] < now]:
+        del join_codes[code]
 
 
-def close_pairing():
-    global pairing_until
-    pairing_until = 0.0
+def new_code(now=None):
+    now = now or time.time()
+    with lock:
+        forget_codes(now)
+        if sum(1 for j in join_codes.values() if not j["used"]) >= JOIN_OPEN:
+            raise PermissionError(f"There are {JOIN_OPEN} join codes open. Use or cancel one first.")
+        code = "".join(secrets.choice(JOIN_ALPHABET) for _ in range(8))
+        join_codes[code] = {"until": now + JOIN_SECONDS, "joined": None, "paired": False, "used": False}
+        return {"code": code, "seconds": JOIN_SECONDS}
+
+
+def code_state(code, now=None):
+    now = now or time.time()
+    with lock:
+        forget_codes(now)
+        j = join_codes.get(normal_code(code))
+        if j is None:
+            return None
+        return {"seconds": max(0, int(j["until"] - now)), "joined": j["joined"], "paired": j["paired"]}
+
+
+def cancel_code(code):
+    with lock:
+        join_codes.pop(normal_code(code), None)
+
+
+def take_code(text, address, now=None):
+    """Checks a code a device sent, from this address, and takes it: "" when it is good; else
+    why not: "locked" (this address sent too many wrong ones) or "code"."""
+    now = now or time.time()
+    with lock:
+        forget_codes(now)
+        if locked_out.get(address, 0) > now:
+            return "locked"
+        locked_out.pop(address, None)
+        j = join_codes.get(normal_code(text))
+        if j is not None and not j["used"]:
+            j["used"] = True            # this request's, while it is answered: give_back() if it fails
+            return ""
+        count, within, lock_for = JOIN_WRONG
+        for a in [a for a, ts in wrong_codes.items() if not any(now - t < within for t in ts)]:
+            del wrong_codes[a]
+        mine = wrong_codes[address] = [t for t in wrong_codes.get(address, []) if now - t < within] + [now]
+        recent = sum(1 for ts in wrong_codes.values() for t in ts if now - t < within)
+        if len(mine) >= count:
+            locked_out[address] = now + lock_for
+        if recent >= JOIN_WRONG_ALL:
+            # Somebody is trying codes from many addresses: every open code goes.
+            for c in [c for c, j in join_codes.items() if not j["used"]]:
+                del join_codes[c]
+            wrong_codes.clear()
+            print("Too many wrong join codes: every open join code was closed.", flush=True)
+        return "code"
+
+
+def give_back(text):
+    """A code taken by a request that then failed (a bad key, the server full): good again."""
+    with lock:
+        j = join_codes.get(normal_code(text))
+        if j is not None and j["joined"] is None:
+            j["used"] = False
+
+
+def use_code(text, name, paired):
+    """The code did its work: kept, used, until it runs out, to show the owner who joined."""
+    with lock:
+        j = join_codes.get(normal_code(text))
+        if j is not None:
+            j.update(used=True, joined=name, paired=paired)
+
+
+# ---------- team defaults ----------
+
+def defaults():
+    """What a new device starts with (Admin, Services): advice to the app, which the user still
+    chooses once. The services' own switches are theirs (share-server, voice-server)."""
+    d = load_settings().get("defaults")
+    d = d if isinstance(d, dict) else {}
+    quality = d.get("voiceQuality")
+    return {"sharing": d.get("sharing") is not False, "pushToTalk": d.get("pushToTalk") is not False,
+            "voiceQuality": quality if quality in VOICE_QUALITY else "medium"}
+
+
+def set_defaults(body):
+    d = defaults()
+    for key in ("sharing", "pushToTalk"):
+        if key in body:
+            d[key] = body[key] is True
+    if "voiceQuality" in body:
+        if body["voiceQuality"] not in VOICE_QUALITY:
+            raise ValueError("Voice Quality must be High, Medium or Low.")
+        d["voiceQuality"] = body["voiceQuality"]
+    save_settings(defaults=d)
+    return d
+
+
+def server_name():
+    """The name the join page and the app show: the machine's host name."""
+    return re.sub(r"[^A-Za-z0-9._-]", "", socket.gethostname())[:63] or "Fieldmap Server"
 
 
 # ---------- reaching the gateway from outside ----------
@@ -1413,6 +1526,8 @@ class Handler(BaseHTTPRequestHandler):
         """The Devices page, and the shared look and header beside it."""
         # The Devices page and Admin's Remote Access and Services pages are one file (it tells them apart).
         name = "index.html" if path in ("/", "", "/remote.html", "/services.html") else path.lstrip("/")
+        if name == "join.html" and path != "join.html":
+            return self.send(404, {"error": "Not found."})
         file = os.path.join(PAGE, name)
         if not os.path.isfile(file):
             file = os.path.join(SHARED, name)
@@ -1454,7 +1569,7 @@ class Handler(BaseHTTPRequestHandler):
                             "isolation": isolation_report()},
                 "forwarding": {**forwarding(), "port": gateway_port(), "boxAddress": portmap.lan_ipv4() or "",
                                "changingTo": load_settings().get("changingPort") if load_settings().get("changingPort") != gateway_port() else None},
-                "pairing": {"open": pairing_left() > 0, "seconds": pairing_left()},
+                "serverName": server_name(), "defaults": defaults(),
                 "endpoints": endpoints(), "reach": report(), "phones": len(load_devices()), "app": app()}
 
     def do_GET(self):
@@ -1479,8 +1594,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"netbird": netbird_block()})
         if not lan(self.headers):
             return self.send(403, {"error": "This page is available on the local network only."})
-        if self.path in ("/", "/index.html", "/remote.html", "/services.html") or self.path.lstrip("/") in ("fieldmap.css", "nav.js"):
+        if self.path in ("/", "/index.html", "/remote.html", "/services.html") or self.path.lstrip("/") in ("fieldmap.css", "nav.js", "qrcode.js"):
             return self.page(self.path)
+        # The join page (/join/ on the box's web server), for a device that got a join code: no
+        # Admin header or links, the server's name and whether it has the app to download.
+        if self.path in ("/join/", "/join/fieldmap.css"):
+            return self.page("join.html" if self.path == "/join/" else "/fieldmap.css")
+        if self.path == "/join/info":
+            return self.send(200, {"name": server_name(), "app": app() is not None})
         if self.path == "/fieldmap.apk":
             return self.download()
         if self.path == "/info":
@@ -1494,15 +1615,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.body()
-        if self.path not in ("/enrol", "/pairing", "/remove", "/enabled", "/auto-off", "/recheck", "/forwarding", "/find-address", "/new-port",
+        if self.path not in ("/join", "/join-codes", "/defaults", "/remove", "/enabled", "/auto-off", "/recheck", "/forwarding", "/find-address", "/new-port",
                              "/way", "/netbird", "/netbird/isolation", "/netbird/forget"):
             return self.send(404, {"error": "Not found."})
         if not lan(self.headers):
-            return self.send(403, {"error": "Devices can be paired on the local network only."})
-        if not ready():
-            return self.send(503, {"error": "Remote access is not installed on this server."})
+            return self.send(403, {"error": "Devices can join on the local network only."})
+        if self.path == "/join":
+            return self.join(body)
         if not self.code_ok(body):
             return self.send(403, {"error": "Incorrect access code.", "pin": True})
+        if self.path == "/join-codes":
+            # The owner's Add Device: {"action": "new"}, {"action": "state", "code"}, {"action": "cancel", "code"}.
+            action = body.get("action")
+            if action == "new":
+                try:
+                    return self.send(200, new_code())
+                except PermissionError as e:
+                    return self.send(429, {"error": str(e)})
+            if action == "cancel":
+                cancel_code(body.get("code"))
+                return self.send(200, {})
+            if action == "state":
+                state = code_state(body.get("code"))
+                return self.send(200, state) if state else self.send(404, {"error": "This join code has expired."})
+            return self.send(400, {"error": "Unknown action."})
+        if self.path == "/defaults":
+            try:
+                return self.send(200, {"defaults": set_defaults(body)})
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
+        if not ready():
+            return self.send(503, {"error": "Remote access is not installed on this server."})
         if self.path == "/enabled":
             set_enabled(bool(body.get("on")))
             return self.send(200, self.info())
@@ -1577,35 +1720,44 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 set_way("direct")
             return self.send(200, self.info())
-        if self.path == "/pairing":
-            if body.get("open") and not enabled():
-                return self.send(409, {"error": "Remote connectivity is disabled. Enable it first."})
-            if body.get("open"):
-                open_pairing()
-            else:
-                close_pairing()
-            return self.send(200, self.info())
         if self.path == "/remove":
             return self.send(200 if remove(str(body.get("id", ""))) else 404, {"devices": len(load_devices())})
-        # /enrol
-        if not enabled():
-            return self.send(403, {"error": "Remote connectivity is disabled on the server. Enable it under Admin > Remote Access.", "closed": True})
-        if pairing_left() <= 0:
-            return self.send(403, {"error": "Pairing mode is not active. Click Start Pairing on the server's Devices page, then try "
-                                            "again within 10 minutes.", "closed": True})
-        try:
-            device = enrol(body.get("name"), str(body.get("publicKey", "")))
-        except PermissionError as e:
-            return self.send(429, {"error": str(e)})
-        except ValueError as e:
-            return self.send(400, {"error": str(e)})
-        with open(CA_CRT) as f:
-            ca = f.read()
-        answer = {"id": device["id"], "name": device["name"], "certificate": device["certificate"],
-                  "ca": ca, "gatewayName": gateway_name(), "endpoints": endpoints()}
-        block = netbird_block()
-        if block:                       # the other way in; the key in it is for this device only
-            answer["netbird"] = block
+
+    def join(self, body):
+        """A device with a join code (POST /join): the server's name and team defaults, and,
+        while remote access is on, its certificate: it is then paired. Not asked for the box's
+        access code (REMOTE_PIN): the join code is the owner's word for this one device."""
+        address = self.headers.get("X-Real-IP") or "box"
+        why = take_code(body.get("code"), address)
+        if why == "locked":
+            return self.send(429, {"error": "Too many incorrect join codes from this device. Wait 10 minutes, then try again.",
+                                   "reason": "locked"})
+        if why:
+            return self.send(403, {"error": "This join code is not valid. It may have expired or been used. Ask for a new one.",
+                                   "reason": "code"})
+        name = clean_name(body.get("name"))
+        answer = {"server": {"name": server_name()}, "defaults": defaults(), "paired": False}
+        if ready() and enabled():
+            try:
+                device = enrol(name, str(body.get("publicKey", "")))
+            except PermissionError as e:
+                give_back(body.get("code"))
+                return self.send(429, {"error": str(e), "reason": "full"})
+            except ValueError as e:
+                give_back(body.get("code"))
+                return self.send(400, {"error": str(e)})
+            with open(CA_CRT) as f:
+                ca = f.read()
+            answer.update(paired=True, id=device["id"], name=device["name"], certificate=device["certificate"],
+                          ca=ca, gatewayName=gateway_name(), endpoints=endpoints())
+            block = netbird_block()
+            if block:                   # the other way in; the key in it is for this device only
+                answer["netbird"] = block
+        else:
+            answer["text"] = ("Remote Connectivity is disabled on this server. The device can use the server on its local network."
+                              if ready() else "Remote access is not set up on this server. The device can use the server on its local network.")
+        use_code(body.get("code"), name, answer["paired"])
+        print("A device joined with a join code: %s (%s)" % (name, "paired" if answer["paired"] else "local network only"), flush=True)
         self.send(200, answer)
 
 

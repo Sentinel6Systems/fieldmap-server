@@ -9,10 +9,13 @@
      /phones/services.html  Admin, Services: what the devices do through the server, each with its
                             switch: location sharing and messages (another service,
                             tools/share-server.py, asked beside this page at /mapshare/admin) and
-                            push-to-talk (tools/voice-server.py, at /mapvoice/admin);
+                            push-to-talk (tools/voice-server.py, at /mapvoice/admin); and the team
+                            defaults new devices start with;
      /phones/               Admin, Devices: the devices themselves, as numbered steps: 1. get the app;
-                            2. pair a device for use away from the box's network (optional; needs
-                            Remote Access on); 3. the paired devices.
+                            2. add a device: a join code for one device, as a QR code, a link to the
+                            join page (phones/join.html, at /join/) and a code to type; it pairs the
+                            device for use away from the box's network when Remote Access is on;
+                            3. the paired devices.
      Each section says which page it belongs to (data-for). The look and the header are
      ui/fieldmap.css and ui/nav.js, which the service serves beside this page. -->
 <head>
@@ -81,6 +84,10 @@
   main { counter-reset: step; }
   .step h2::before { counter-increment: step; content: counter(step); display: inline-block; min-width: 1.6em;
     margin-right: 8px; padding: 0 4px; border: 1px solid var(--sig); color: var(--sig); font: 600 16px/1.5 var(--mono); text-align: center; }
+  .join { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; margin-top: 12px; }
+  .join .qr { background: #fff; padding: 8px; line-height: 0; }
+  .join .qr svg { width: 220px; height: 220px; }
+  .join-code { font: 600 26px var(--mono); letter-spacing: .14em; }
   .opt { font: 12.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-left: 6px; }
 </style>
 </head>
@@ -97,11 +104,12 @@
   }
 </script>
 <script src="nav.js"></script>
+<script src="qrcode.js"></script>
 
 <header class="top" data-for="devices">
   <h1>Devices</h1>
-  <p class="lead">Install the app on each device. Pairing is only for devices that use the server away from its
-    local network.</p>
+  <p class="lead">Add each device with a join code. It then joins this server, and is paired for use away from
+    its local network when Remote Connectivity is enabled.</p>
 </header>
 <header class="top" data-for="access">
   <h1>Remote Access</h1>
@@ -129,7 +137,7 @@
       <button id="toggle" type="button"></button>
     </div>
     <p class="quiet" id="switch-text"></p>
-    <p class="quiet" id="pair-next" hidden>Next: pair each device on the <a href="./">Devices</a> page.</p>
+    <p class="quiet" id="pair-next" hidden>Next: add each device on the <a href="./">Devices</a> page.</p>
     <label class="check"><input type="checkbox" id="auto-off"> <span id="auto-off-text"></span></label>
   </section>
 
@@ -265,21 +273,28 @@
   </section>
 
   <section class="card step" id="remote-card" data-for="devices">
-    <h2>Device Pairing <span class="opt">Optional</span></h2>
-    <p>A paired device can use the server from the internet. Devices on the local network do not need it.</p>
-    <p class="reach" id="pair-off" hidden>Remote Connectivity is disabled. Enable it on the <a href="remote.html">Remote Access</a>
-      page, then pair devices here.</p>
+    <h2>Add Device</h2>
+    <p>A join code is for one device and valid for 10 minutes. On the device, connected to the server's local network,
+      scan the QR code with the camera (or open the link), then tap <b>Download App</b> and <b>Open in Fieldmap</b>.
+      Or enter the code in the app under <b>Menu</b> &gt; <b>Server</b> &gt; <b>Join Server</b>.</p>
+    <p class="reach" id="pair-off" hidden>Remote Connectivity is disabled: devices added now use the server on its local
+      network only. To pair them for remote use, enable it on the <a href="remote.html">Remote Access</a> page, then add
+      them here.</p>
     <p class="reach" id="remote-reach" hidden></p>
-    <ol>
-      <li>Click <b>Start Pairing</b>. Pairing stays open for 10 minutes.
-        <div class="row">
-          <button id="pair" type="button" class="primary">Start Pairing</button>
-          <button id="pair-stop" type="button" hidden>Stop Pairing</button>
-          <span class="left" id="pair-left"></span>
-        </div></li>
-      <li>Connect the device to the server's local network and open the Fieldmap app.</li>
-      <li>In the app, tap <b>Menu</b> &gt; <b>Server</b> &gt; <b>Pair Device</b>.</li>
-    </ol>
+    <div class="row"><button id="add" type="button" class="primary">Add Device</button></div>
+    <div id="join" hidden>
+      <div class="join">
+        <div class="qr" id="join-qr"></div>
+        <div>
+          <p>Join Code</p>
+          <p class="join-code" id="join-code"></p>
+          <p class="mono" id="join-link"></p>
+          <p class="left" id="join-left"></p>
+          <div class="row"><button id="join-cancel" type="button">Cancel</button></div>
+        </div>
+      </div>
+    </div>
+    <p class="reach confirmed" id="join-done" hidden></p>
   </section>
 
   <section class="card step" data-for="devices">
@@ -302,6 +317,20 @@
     <h3>Recordings</h3>
     <p class="quiet" id="voice-clips"></p>
     <div class="row"><button id="voice-delete" type="button" class="danger">Delete All Recordings</button></div>
+  </section>
+
+  <section class="card" id="defaults-card" data-for="services">
+    <h2>Team Defaults</h2>
+    <p class="quiet">What a device starts with when it joins. Users can change it in the app. Devices that already
+      joined keep their settings.</p>
+    <label class="check"><input type="checkbox" id="def-sharing"> <span>New Devices Share Their Location</span></label>
+    <label class="check"><input type="checkbox" id="def-ptt"> <span>New Devices Use Push-to-Talk</span></label>
+    <label class="field"><span>Voice Quality</span>
+      <select id="def-quality">
+        <option value="high">High (Codec 2 at 3200 bit/s)</option>
+        <option value="medium">Medium (Codec 2 at 1600 bit/s)</option>
+        <option value="low">Low (Codec 2 at 700 bit/s)</option>
+      </select></label>
   </section>
 
   <p class="quiet" id="no-services" data-for="services" hidden>No services are installed on this server.</p>
@@ -373,7 +402,7 @@
     $("toggle").className = on ? "danger" : "primary";
     $("switch-text").textContent = on
       ? "Enabled. Paired devices can use the server from the internet: maps, location sharing, messages and push-to-talk."
-      : "Disabled. Devices can use the server on its local network only. The settings below take effect when you enable it; enabling also starts pairing for 10 minutes.";
+      : "Disabled. Devices can use the server on its local network only. The settings below take effect when you enable it.";
     $("pair-next").hidden = !on;
     for (const id of ["outside-card", "forward-card", "way-card", "netbird-card"]) $(id).setAttribute("aria-disabled", String(!on));
     $("pair-off").hidden = on;
@@ -451,11 +480,9 @@
     $("iso-setup").textContent = iso.managed ? "Repair Network Isolation" : "Set Up Network Isolation";
     $("iso-check").hidden = !iso.managed;
     $("iso-key-new").hidden = !iso.managed;
-    const left = info.pairing.seconds;
-    $("pair").hidden = left > 0;
-    $("pair").disabled = !on;
-    $("pair-stop").hidden = left <= 0;
-    $("pair-left").textContent = left > 0 ? `Pairing mode active: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} remaining` : "";
+    lastBox = info.forwarding.boxAddress;
+    showDefaults(info.defaults);
+    if (joinCode) showJoin();
     $("phones").replaceChildren(...(list.devices.length ? list.devices.map((d) => {
       const row = document.createElement("div");
       row.className = "phone";
@@ -633,8 +660,64 @@
     if (confirm("Generate a new port? Update the forwarding rule on your router afterward. Remote devices pick up the new port the next time they are on the local network.")) act("new-port", {});
   };
   $("recheck").onclick = () => { $("checked").textContent = "Retrying port mapping…"; act("recheck", {}); };
-  $("pair").onclick = () => act("pairing", { open: true });
-  $("pair-stop").onclick = () => act("pairing", { open: false });
+  // Add Device: a join code, shown as a QR code, a link to the join page and the code itself, until
+  // it is used (then who joined), runs out, or is cancelled.
+  let joinCode = null, lastBox = "";
+  function joinBase() {
+    // The address this page was opened at, if devices can use it as it is (an IP address);
+    // else the server's address on its network.
+    const ip = /^(\d{1,3}\.){3}\d{1,3}$|^\[[0-9a-f:.]+\]$/i.test(location.hostname);
+    return ip || !lastBox ? location.origin : `${location.protocol}//${lastBox}${location.port ? ":" + location.port : ""}`;
+  }
+  async function showJoin() {
+    let state;
+    try { state = await call("join-codes", { action: "state", code: joinCode }); } catch (e) { state = null; }
+    if (!joinCode) return;
+    if (!state || state.joined) {
+      $("join").hidden = true;
+      $("add").hidden = false;
+      $("join-done").hidden = !state;
+      if (state) $("join-done").textContent = state.paired ? `Joined: ${state.joined}. Paired for remote use.`
+        : `Joined: ${state.joined}. Local network only (Remote Connectivity is disabled).`;
+      joinCode = null;
+      return;
+    }
+    $("join-left").textContent = `Valid for ${Math.floor(state.seconds / 60)}:${String(state.seconds % 60).padStart(2, "0")}`;
+  }
+  $("add").onclick = async () => {
+    let made;
+    try { made = await call("join-codes", { action: "new" }); error(null); } catch (e) { return error(e); }
+    joinCode = made.code;
+    const link = `${joinBase()}/join/#${joinCode}`;
+    const qr = qrcode(0, "M");
+    qr.addData(link);
+    qr.make();
+    $("join-qr").innerHTML = qr.createSvgTag(6, 4);
+    $("join-code").textContent = joinCode.slice(0, 4) + "-" + joinCode.slice(4);
+    $("join-link").textContent = link;
+    $("join-done").hidden = true;
+    $("join").hidden = false;
+    $("add").hidden = true;
+    showJoin();
+  };
+  $("join-cancel").onclick = async () => {
+    const code = joinCode;
+    joinCode = null;
+    $("join").hidden = true;
+    $("add").hidden = false;
+    try { await call("join-codes", { action: "cancel", code }); } catch (e) { error(e); }
+  };
+
+  // Team defaults: what new devices start with (the user still chooses, once, in the app).
+  function showDefaults(d) {
+    if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#defaults-card")) return;
+    $("def-sharing").checked = d.sharing;
+    $("def-ptt").checked = d.pushToTalk;
+    $("def-quality").value = d.voiceQuality;
+  }
+  for (const id of ["def-sharing", "def-ptt", "def-quality"]) {
+    $(id).onchange = () => act("defaults", { sharing: $("def-sharing").checked, pushToTalk: $("def-ptt").checked, voiceQuality: $("def-quality").value });
+  }
   show();
   setInterval(show, 1000);
 })();

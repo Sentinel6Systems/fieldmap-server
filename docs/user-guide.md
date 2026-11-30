@@ -16,7 +16,7 @@ with the Fieldmap app. The **local network** is the Wi-Fi or wired network the s
 5. [Routes](#routes)
 6. [Print a map](#print-a-map)
 7. [Use the terrain tools](#use-the-terrain-tools)
-8. [Install the app and pair a device](#install-the-app-and-pair-a-device)
+8. [Install the app and add a device](#install-the-app-and-add-a-device)
 9. [Location sharing](#location-sharing)
 10. [Messages](#messages)
 11. [Push-to-talk](#push-to-talk)
@@ -386,7 +386,7 @@ Profile Page** to add the point-to-point profile as an extra page.
 > make real coverage worse. Check on the ground before you rely on it. See
 > [Terrain analysis](how-it-works.md#terrain-analysis) for the model and its limits.
 
-## Install the app and pair a device
+## Install the app and add a device
 
 The [Fieldmap Android app](https://github.com/Sentinel6Systems/fieldmap-android) shows the server's maps and keeps
 offline areas on the device for use with no network. Its own user guide covers the app in detail.
@@ -395,12 +395,13 @@ Three **Admin** pages set up devices:
 
 - **Remote Access** (optional): the **Remote Connectivity** switch and how devices reach the server from the
   internet. Only for using the server away from its local network.
-- **Services:** the switches for **Location Sharing and Messages** and **Push-to-Talk**.
-- **Devices:** in numbered steps, **Android App** (install the app on each device), **Device Pairing** (optional,
-  for remote use) and **Paired Devices**.
+- **Services:** the switches for **Location Sharing and Messages** and **Push-to-Talk**, and the **Team Defaults**
+  new devices start with.
+- **Devices:** in numbered steps, **Android App**, **Add Device** (a join code for each device) and **Paired Devices**.
 
 Devices on the local network need only the app and, for sharing and [messages](#messages), the switch on
-**Services**.
+**Services**. **Add Device** is the easiest way to set up a device: it brings the app, the server's address and
+pairing in one go.
 
 ### Get the app from the server
 
@@ -418,18 +419,31 @@ To update the app, download it again and install it over the old one. Offline ar
 Open the app, go to **Menu** › **Server**, and press **Find Server**, or type the **Server Address** and press
 **Connect**.
 
-### Pair a device
+### Add a device
 
-Pairing is only needed for [remote access](#remote-access). Pair each device once, on the local network:
+A join code sets up one device: it joins the server and, while **Remote Connectivity** is enabled, is paired for
+[remote access](#remote-access). A device is paired only this way.
 
-1. On **Admin** › **Remote Access**, press **Enable** under **Remote Connectivity**. This also starts pairing mode
-   for 10 minutes. If it is already enabled, open **Admin** › **Devices** and press **Start Pairing** under
-   **Device Pairing**.
-2. Connect the device to the local network and open the Fieldmap app.
-3. Within 10 minutes, in the app, go to **Menu** › **Server** and press **Pair Device**.
+1. On **Admin** › **Devices**, press **Add Device** (step 2). A QR code, a link and a **Join Code** (for example
+   `K7Q4-M2XD`) appear. They are valid for 10 minutes, for one device.
+2. Connect the device to the local network and scan the QR code with its camera (or open the link). The join page
+   opens.
+3. Press **Download App** and install it (skip this if Fieldmap is installed), then come back and press **Open in
+   Fieldmap**. The app joins the server.
 
-The device then shows under **Paired Devices** on the Devices page. Press **Remove** beside a device to lock it out at once, for
-example if it is lost.
+Without the camera, in the app, go to **Menu** › **Server** › **Join Server**, press **Find Server** (or type the
+server's address) and enter the **Join Code**.
+
+The Devices page then says who joined. A paired device shows under **Paired Devices**; press **Remove** beside it to
+lock it out at once, for example if it is lost. A device that joined while Remote Connectivity was disabled uses the
+server on the local network only: to pair it, enable Remote Connectivity and add it again.
+
+Five incorrect codes from one device lock it out for 10 minutes. Many incorrect codes from anywhere close every open
+code: press **Add Device** again.
+
+**Team Defaults** (Admin › Services) set what a new device starts with: whether it shares its location, whether it
+uses push-to-talk, and the **Voice Quality**. The user still chooses on the device, and devices that already joined
+keep their settings.
 
 ## Location sharing
 
@@ -513,11 +527,11 @@ a time:
 ### Enable remote connectivity
 
 1. On the local network, open **Admin** › **Remote Access**.
-2. Under **Remote Connectivity**, press **Enable**. This also starts pairing mode for 10 minutes.
+2. Under **Remote Connectivity**, press **Enable**.
 3. Under **Remote Connectivity Method**, keep **Port Forwarding**.
 4. Read **Connectivity Status** (the Devices page shows it too): it says whether devices can reach the server from the internet, and if not, why.
    **Retry Port Mapping** asks the router again.
-5. On **Admin** › **Devices**, [pair](#pair-a-device) each device.
+5. On **Admin** › **Devices**, [add](#add-a-device) each device.
 
 Away from the local network the app connects by itself and still shows **Connected**.
 
@@ -667,7 +681,8 @@ Also keep `.env`, and keep the server's address and any Access Code on paper.
 | A route has dashed straight legs. | No way was found for those legs. Check the server has **Routing Data** for the area, and add points closer together (see [Routes](#routes)). |
 | **Messages** says the server has no messages, or sharing is disabled. | Run the installer again after an update, and enable Location Sharing on the Devices page. |
 | A build stops with a disk space message. | Free some space, or select fewer regions or layers. Starting the same build again resumes it. |
-| The app can't pair. | Enable Remote Connectivity (Admin › Remote Access), press **Start Pairing** on Admin › Devices, then pair within 10 minutes. |
+| The app can't pair. | Enable Remote Connectivity (Admin › Remote Access), then press **Add Device** on Admin › Devices and use the new code within 10 minutes. |
+| The join code is refused. | It is valid for 10 minutes and one device. Press **Add Device** for a new one. After five incorrect codes, the device must wait 10 minutes. |
 | A paired device can't connect from the internet. | Check Remote Connectivity is enabled and read **Connectivity Status**. Bring the device to the local network once so it learns the server's current address and connectivity method. |
 | **Connectivity Status** says the router did not open a port. | Turn on UPnP or NAT-PMP in the router, or use **Manual Port Forwarding**. With two routers in a row, forward on both or put the first in bridge mode. |
 | **Connectivity Status** mentions a shared address (Starlink, mobile internet). | The router can't be reached from the internet. Use NetBird VPN. |

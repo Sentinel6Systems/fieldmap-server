@@ -99,6 +99,15 @@ class RemoteServerTest(unittest.TestCase):
     def post(self, path, body, headers=LAN):
         return FakeRequest(self.rs, "POST", path, headers, body)
 
+    def code(self, **more):
+        """A join code, as the owner's Add Device makes it."""
+        answer = self.post("/join-codes", {"action": "new", **more})
+        self.assertEqual(200, answer.status, answer.body)
+        return answer.body["code"]
+
+    def join(self, public, name="Phone", headers=LAN, code=None):
+        return self.post("/join", {"code": code or self.code(), "name": name, "publicKey": public}, headers)
+
     # ---------- certificates ----------
 
     def test_init_makes_everything_once_with_names_that_say_nothing(self):
@@ -150,32 +159,121 @@ class RemoteServerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.rs.enrol("Phone", rsa_public)
 
-    # ---------- pairing ----------
+    # ---------- joining ----------
 
-    def test_pairing_works_only_while_open(self):
+    def test_a_join_code_adds_one_device(self):
         _, public = phone_key()
-        closed = self.post("/enrol", {"name": "Phone", "publicKey": public})
-        self.assertEqual(403, closed.status)
-        self.assertTrue(closed.body["closed"])
-        self.assertEqual(200, self.post("/pairing", {"open": True}).status)
-        self.assertTrue(0 < self.rs.pairing_left() <= self.rs.PAIRING_SECONDS)
-        paired = self.post("/enrol", {"name": "Phone", "publicKey": public})
-        self.assertEqual(200, paired.status)
-        self.assertEqual(self.rs.gateway_name(), paired.body["gatewayName"])
-        self.assertIn("BEGIN CERTIFICATE", paired.body["ca"])
-        self.post("/pairing", {"open": False})
+        code = self.code()
+        self.assertRegex(code, r"^[0-9ABCDEFGHJKMNPQRSTVWXYZ]{8}$")
+        typed = code[:4].lower() + "-" + code[4:].replace("0", "O").replace("1", "l")
+        joined = self.post("/join", {"code": typed, "name": "Alpha", "publicKey": public})
+        self.assertEqual(200, joined.status, joined.body)
+        answer = joined.body
+        self.assertTrue(answer["paired"])
+        self.assertEqual(self.rs.gateway_name(), answer["gatewayName"])
+        self.assertIn("BEGIN CERTIFICATE", answer["ca"])
+        self.assertIn("BEGIN CERTIFICATE", answer["certificate"])
+        self.assertEqual({"sharing": True, "pushToTalk": True, "voiceQuality": "medium"}, answer["defaults"])
+        self.assertEqual(self.rs.server_name(), answer["server"]["name"])
+        self.assertEqual(["Alpha"], [d["name"] for d in self.rs.load_devices()])
+        self.assertEqual({"seconds": answer and self.rs.code_state(code)["seconds"], "joined": "Alpha", "paired": True},
+                         self.post("/join-codes", {"action": "state", "code": code}).body, "the owner sees who joined")
+        # One device: the same code again is refused.
         _, other = phone_key()
-        self.assertEqual(403, self.post("/enrol", {"name": "Other", "publicKey": other}).status)
+        again = self.join(other, code=code)
+        self.assertEqual((403, "code"), (again.status, again.body["reason"]))
+        # Old ways are gone.
+        for path in ("/enrol", "/pairing"):
+            self.assertEqual(404, self.post(path, {"name": "x", "publicKey": other, "open": True}).status, path)
+
+    def test_a_join_code_runs_out_and_can_be_cancelled(self):
+        _, public = phone_key()
+        code = self.code()
+        self.assertEqual(200, self.post("/join-codes", {"action": "cancel", "code": code}).status)
+        self.assertEqual(404, self.post("/join-codes", {"action": "state", "code": code}).status)
+        self.assertEqual(403, self.join(public, code=code).status)
+        code = self.code()
+        self.rs.join_codes[code]["until"] = time.time() - 1
+        self.assertEqual(403, self.join(public, code=code).status, "ten minutes")
+        self.assertEqual(400, self.post("/join-codes", {"action": "what"}).status)
+
+    def test_a_failed_join_keeps_the_code(self):
+        code = self.code()
+        bad = self.post("/join", {"code": code, "name": "x", "publicKey": "not a key"})
+        self.assertEqual(400, bad.status)
+        _, public = phone_key()
+        self.assertTrue(self.join(public, code=code).body["paired"], "a bad key does not use the code up")
+
+    def test_joining_while_remote_access_is_off_is_for_the_local_network(self):
+        self.rs.write_private(self.rs.SETTINGS, json.dumps({"enabled": False}).encode())
+        _, public = phone_key()
+        code = self.code()
+        answer = self.join(public, code=code).body
+        self.assertEqual((False, "medium"), (answer["paired"], answer["defaults"]["voiceQuality"]))
+        self.assertIn("Remote Connectivity is disabled", answer["text"])
+        self.assertEqual([], self.rs.load_devices())
+        self.assertEqual({"joined": "Phone", "paired": False}, {k: v for k, v in self.post("/join-codes", {"action": "state", "code": code}).body.items() if k != "seconds"})
+
+    def test_wrong_codes_lock_out_the_address_and_then_close_every_code(self):
+        _, public = phone_key()
+        good = self.code()
+        wrong = "ZZZZZZZZ" if good != "ZZZZZZZZ" else "YYYYYYYY"
+        for _ in range(4):
+            self.assertEqual("code", self.join(public, code=wrong).body["reason"])
+        self.assertEqual("code", self.join(public, code=wrong).body["reason"], "the fifth is wrong too...")
+        locked = self.join(public, code=good)
+        self.assertEqual((429, "locked"), (locked.status, locked.body["reason"]), "...and then this address waits, even with a good code")
+        other = {"X-Real-IP": "192.168.1.21"}
+        self.assertTrue(self.join(public, code=good, headers=other).body["paired"], "not another address")
+        # From many addresses: every open code goes.
+        codes = [self.code() for _ in range(3)]
+        for i in range(15):
+            self.join(public, code=wrong, headers={"X-Real-IP": f"192.168.1.{100 + i}"})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.join(public, code=wrong, headers={"X-Real-IP": "192.168.1.99"})
+        for code in codes:
+            self.assertEqual(404, self.post("/join-codes", {"action": "state", "code": code}).status)
+        self.assertNotIn(good, out.getvalue())
+
+    def test_at_most_ten_codes_open_and_none_in_the_log(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            codes = [self.code() for _ in range(10)]
+            self.assertEqual(429, self.post("/join-codes", {"action": "new"}).status)
+            _, public = phone_key()
+            self.join(public, code=codes[0])
+        self.assertEqual(10, len(set(codes)))
+        for code in codes:
+            self.assertNotIn(code, out.getvalue() + err.getvalue())
+        self.assertIn("A device joined with a join code: Phone (paired)", out.getvalue())
+
+    def test_the_join_page_and_the_team_defaults(self):
+        page = self.get("/join/")
+        self.assertEqual(200, page.status)
+        html = page.written.getvalue().decode()
+        self.assertIn("fieldmap://join?server=", html)
+        self.assertNotIn("nav.js", html, "no Admin header")
+        self.assertEqual(404, self.get("/join.html").status, "only at /join/")
+        self.assertEqual({"name": self.rs.server_name(), "app": False}, self.get("/join/info").body)
+        self.assertEqual(200, self.get("/join/fieldmap.css").status)
+        self.assertEqual(200, self.get("/qrcode.js").status)
+        changed = self.post("/defaults", {"sharing": False, "voiceQuality": "low"})
+        self.assertEqual({"sharing": False, "pushToTalk": True, "voiceQuality": "low"}, changed.body["defaults"])
+        self.assertEqual(400, self.post("/defaults", {"voiceQuality": "loud"}).status)
+        self.assertEqual("low", self.get("/info").body["defaults"]["voiceQuality"])
+        _, public = phone_key()
+        self.assertEqual({"sharing": False, "pushToTalk": True, "voiceQuality": "low"}, self.join(public).body["defaults"])
 
     def test_only_the_local_network_may_pair_or_manage(self):
-        self.rs.open_pairing()
         _, public = phone_key()
+        code = self.code()
         outsiders = [{"X-Real-IP": "203.0.113.30"}, {"X-Real-IP": "100.64.0.9"}, {"X-Real-IP": "2001:db8::1"},
                      {"X-Real-IP": "nonsense"}, {"X-Real-IP": "192.168.1.20", "X-Forwarded-For": "203.0.113.30"},
                      {"X-Real-IP": "127.0.0.1", "Tailscale-Funnel-Request": "?1"}]
         for headers in outsiders:
-            self.assertEqual(403, self.post("/enrol", {"name": "x", "publicKey": public}, headers).status, headers)
-            self.assertEqual(403, self.post("/pairing", {"open": True}, headers).status, headers)
+            self.assertEqual(403, self.post("/join", {"code": code, "name": "x", "publicKey": public}, headers).status, headers)
+            self.assertEqual(403, self.post("/join-codes", {"action": "new"}, headers).status, headers)
+            self.assertEqual(403, self.get("/join/", headers).status, headers)
+            self.assertEqual(403, self.get("/join/info", headers).status, headers)
             self.assertEqual(403, self.post("/remove", {"id": "x"}, headers).status, headers)
             self.assertEqual(403, self.get("/devices", headers).status, headers)
             self.assertEqual(403, self.get("/info", headers).status, headers)
@@ -188,13 +286,14 @@ class RemoteServerTest(unittest.TestCase):
             self.assertEqual(200, self.get("/info", {"X-Real-IP": "2001:db8:77::abcd"}).status)
             self.assertEqual(403, self.get("/info", {"X-Real-IP": "2001:db8:78::abcd"}).status)
 
-    def test_the_box_code_guards_pairing_and_removal(self):
+    def test_the_box_code_guards_adding_a_device_not_joining(self):
         os.environ["REMOTE_PIN"] = "4711"
-        self.assertEqual(403, self.post("/pairing", {"open": True}).status)
-        self.assertEqual(200, self.post("/pairing", {"open": True, "pin": "4711"}).status)
+        refused = self.post("/join-codes", {"action": "new"})
+        self.assertEqual((403, True), (refused.status, refused.body.get("pin")))
+        self.assertTrue(self.post("/defaults", {"sharing": False}).body.get("pin"))
+        code = self.code(pin=" 4711 ")
         _, public = phone_key()
-        self.assertTrue(self.post("/enrol", {"name": "x", "publicKey": public}).body.get("pin"))
-        self.assertEqual(200, self.post("/enrol", {"name": "x", "publicKey": public, "pin": " 4711 "}).status)
+        self.assertTrue(self.join(public, code=code).body["paired"], "the join code is the owner's word: no box code")
 
     def test_the_check_answers_only_the_gateway(self):
         _, public = phone_key()
@@ -219,7 +318,6 @@ class RemoteServerTest(unittest.TestCase):
 
     def test_switched_off_is_complete_isolation_and_keeps_the_phones(self):
         _, public = phone_key()
-        self.rs.open_pairing()
         device = self.rs.enrol("Phone", public)
         self.rs.write_private(self.rs.REACH, json.dumps({"checked": 1, "problem": "", "ipv4": {"ok": True, "external_ip": "203.0.113.30",
                                                                                               "external_port": 41000}, "ipv6": {}}).encode())
@@ -232,10 +330,10 @@ class RemoteServerTest(unittest.TestCase):
         self.assertEqual(401, self.get("/check", {"X-Fieldmap-Fingerprint": device["sha1"]}).status, "401: switched off, not removed")
         self.assertEqual([], self.get("/info").body["endpoints"])
         self.assertEqual("off", self.get("/info").body["reach"]["status"])
-        self.assertEqual(0, self.rs.pairing_left(), "pairing closes")
-        self.assertEqual(409, self.post("/pairing", {"open": True}).status)
         _, other = phone_key()
-        self.assertEqual(403, self.post("/enrol", {"name": "x", "publicKey": other}).status)
+        joined = self.join(other)
+        self.assertEqual((200, False), (joined.status, joined.body["paired"]), "joins for the local network only")
+        self.assertNotIn("certificate", joined.body)
         self.assertEqual(1, len(self.rs.load_devices()), "the phones are kept")
         self.assertFalse(json.load(open(self.rs.SETTINGS))["enabled"])
         self.assertEqual(0o644, os.stat(self.rs.SETTINGS).st_mode & 0o777, "the firewall reads it")
@@ -467,11 +565,8 @@ class RemoteServerTest(unittest.TestCase):
         with mock.patch.object(self.rs, "SocketServer"), mock.patch.object(self.rs.threading, "Thread"), mock.patch.object(self.rs.signal, "signal"), \
                 contextlib.redirect_stdout(io.StringIO()), mock.patch.object(self.rs.os, "chmod"), mock.patch.object(self.rs.os, "chdir"):
             self.rs.serve("127.0.0.1", 0)
-        self.assertEqual(0, self.rs.pairing_left(), "starting the box opens nothing")
-        self.rs.open_pairing()
-        self.assertEqual(0, self.rs.pairing_left(), "pairing cannot open while it is off")
         _, public = phone_key()
-        self.assertEqual(403, self.post("/enrol", {"name": "x", "publicKey": public}).status)
+        self.assertFalse(self.join(public).body["paired"], "no certificate while it is off")
 
     def test_it_switches_itself_off_after_90_days_without_a_phone_from_outside(self):
         with mock.patch.object(self.rs.portmap, "reach", return_value={"checked": 1, "ipv4": {}, "ipv6": {}, "problem": ""}), \
@@ -542,14 +637,14 @@ class RemoteServerTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(self.rs.APPLY), "remote.sh setup is asked to apply it")
         self.assertEqual(port, info.body["forwarding"]["changingTo"])
 
-    def test_switching_on_also_opens_pairing(self):
+    def test_switching_on_opens_nothing_else(self):
         os.remove(self.rs.SETTINGS)
         with mock.patch.object(self.rs.portmap, "reach", return_value={"checked": 1, "ipv4": {}, "ipv6": {}, "problem": "router-closed"}):
             info = self.post("/enabled", {"on": True}).body
             self.rs.time.sleep(0.2)
         self.assertTrue(info["enabled"])
-        self.assertTrue(info["pairing"]["open"])
-        self.assertTrue(0 < self.rs.pairing_left() <= self.rs.PAIRING_SECONDS)
+        self.assertNotIn("pairing", info, "devices pair with a join code only")
+        self.assertEqual({}, self.rs.join_codes)
 
 
     # ---------- NetBird, the other way in ----------
@@ -573,8 +668,7 @@ class RemoteServerTest(unittest.TestCase):
 
     def test_netbird_is_not_there_until_the_owner_sets_it_up(self):
         _, public = phone_key()
-        self.rs.open_pairing()
-        answer = self.post("/enrol", {"name": "Phone", "publicKey": public})
+        answer = self.join(public)
         self.assertNotIn("netbird", answer.body)
         info = self.get("/info").body
         self.assertEqual((False, "", "none", False), (info["netbird"]["on"], info["netbird"]["rev"], info["netbird"]["status"], info["netbird"]["keySet"]))
@@ -631,7 +725,6 @@ class RemoteServerTest(unittest.TestCase):
         os.environ["REMOTE_PORT"] = "41234"
         try:
             _, public = phone_key()
-            self.rs.open_pairing()
             device = self.rs.enrol("Phone", public)
             self.connect_netbird()
             mine = {"X-Fieldmap-Fingerprint": device["sha1"]}
@@ -653,9 +746,9 @@ class RemoteServerTest(unittest.TestCase):
             self.assertEqual(403, self.get("/gateway/netbird", {"X-Fieldmap-Fingerprint": "0" * 40}).status)
             self.assertEqual(403, self.get("/gateway/netbird", {}).status)
             self.assertEqual(404, self.post("/gateway/netbird", {}, mine).status, "only GET")
-            # Pairing gives it too.
+            # Joining gives it too.
             _, other = phone_key()
-            answer = self.post("/enrol", {"name": "Tablet", "publicKey": other}).body
+            answer = self.join(other, "Tablet").body
             self.assertEqual(block, answer["netbird"])
             # Asking for it is not "came in from outside".
             self.assertEqual(0, self.rs.newest("direct") + self.rs.newest("netbird"))

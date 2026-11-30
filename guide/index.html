@@ -481,10 +481,10 @@
         router) or <b>NetBird VPN</b>. Disabled until you enable it.</li>
       <li><b>Services</b>: <b>Location Sharing and Messages</b> lets devices and browsers see each other's
         locations, share markers, arrows, routes and shapes, and send messages. <b>Push-to-Talk</b> lets devices
-        talk to each other like radios. Each is disabled until you enable it.</li>
-      <li><b>Devices</b>, in numbered steps: <b>Android App</b> (install the app on each device,
-        <a href="#app">section 9</a>), <b>Device Pairing</b> (optional, for remote use) and <b>Paired
-        Devices</b>.</li>
+        talk to each other like radios. Each is disabled until you enable it. <b>Team Defaults</b> sets what new
+        devices start with.</li>
+      <li><b>Devices</b>, in numbered steps: <b>Android App</b> (<a href="#app">section 9</a>), <b>Add
+        Device</b> (a join code for each device) and <b>Paired Devices</b>.</li>
     </ul>
     <p>Devices on the local network need only the app and, for sharing and messages, the switch on
       <b>Services</b>.</p>
@@ -514,8 +514,7 @@
     <h3 id="remote">Enable remote access</h3>
     <ol>
       <li>Press <b>Admin</b>, <b>Remote Access</b>.</li>
-      <li>Under <b>Remote Connectivity</b>, press <b>Enable</b>. This also starts pairing mode for 10
-        minutes.</li>
+      <li>Under <b>Remote Connectivity</b>, press <b>Enable</b>.</li>
       <li>Under <b>Remote Connectivity Method</b>, keep <b>Port Forwarding</b>.</li>
       <li>Read <b>Connectivity Status</b>. It says whether devices can reach the server from the internet.
         <b>Retry Port Mapping</b> asks the router again.</li>
@@ -596,16 +595,23 @@
       (for example <b>https://netbird.example.com</b>) in <b>Management URL</b> before you press
       <b>Connect</b>.</p>
 
-    <h3 id="pair">Pair a device</h3>
+    <h3 id="pair">Add a device</h3>
+    <p>A join code sets up one device: it joins the server and, while Remote Connectivity is enabled, is paired for
+      use over the internet. A device is paired only this way.</p>
     <ol>
-      <li>On <b>Admin</b>, <b>Remote Access</b>, press <b>Enable</b> under <b>Remote Connectivity</b>, which
-        starts pairing. If it is already enabled, press <b>Start Pairing</b> under <b>Device Pairing</b> on
-        <b>Admin</b>, <b>Devices</b>.</li>
-      <li>Connect the device to the local network and open the Fieldmap app.</li>
-      <li>Within 10 minutes, in the app, press <b>Menu</b>, <b>Server</b>, <b>Pair Device</b>.</li>
+      <li>On <b>Admin</b>, <b>Devices</b>, press <b>Add Device</b>. A QR code, a link and a <b>Join Code</b> appear,
+        valid for 10 minutes and one device.</li>
+      <li>Connect the device to the local network and scan the QR code with its camera (or open the link).</li>
+      <li>On the join page, press <b>Download App</b> and install it (skip this if Fieldmap is installed), then
+        press <b>Open in Fieldmap</b>.</li>
     </ol>
-    <p>The device then shows under <b>Paired Devices</b>. Press <b>Remove</b> to lock it out at once, for example if
-      it is lost. Away from the local network, the app connects through the internet by itself.</p>
+    <p>Without the camera, in the app, press <b>Menu</b>, <b>Server</b>, <b>Join Server</b>, and enter the code.
+      The Devices page then says who joined. A paired device shows under <b>Paired Devices</b>. Press <b>Remove</b>
+      to lock it out at once, for example if it is lost. Away from the local network, the app connects through the
+      internet by itself. A device that joined while Remote Connectivity was disabled uses the local network only:
+      enable it, then add the device again.</p>
+    <p><b>Team Defaults</b> (<b>Admin</b>, <b>Services</b>) set what a new device starts with: location sharing,
+      push-to-talk and <b>Voice Quality</b>. The user still chooses on the device.</p>
 
     <h3 id="share">Share your location</h3>
     <p>In the app:</p>
@@ -648,8 +654,10 @@
     <h3>If remote access or location sharing doesn't work</h3>
     <table>
       <tr><th>Problem</th><th>What to do</th></tr>
-      <tr><td>The app can't pair.</td><td>Enable Remote Connectivity (<b>Admin</b>, <b>Remote Access</b>), press
-        <b>Start Pairing</b> on <b>Admin</b>, <b>Devices</b>, and pair within 10 minutes.</td></tr>
+      <tr><td>The app can't pair.</td><td>Enable Remote Connectivity (<b>Admin</b>, <b>Remote Access</b>), then press
+        <b>Add Device</b> on <b>Admin</b>, <b>Devices</b>, and use the new code within 10 minutes.</td></tr>
+      <tr><td>The join code is refused.</td><td>It is valid for 10 minutes and one device: press <b>Add Device</b>
+        for a new one. After five incorrect codes, the device must wait 10 minutes.</td></tr>
       <tr><td>A paired device can't connect from the internet.</td><td>Check that Remote Connectivity is enabled and
         read <b>Connectivity Status</b>. Bring the device to the local network once: it then learns the server's
         current address and connectivity method.</td></tr>
@@ -717,7 +725,7 @@
     <h2>14. Glossary</h2>
     <table>
       <tr><th>Term</th><th>Meaning</th></tr>
-      <tr><td>Access Code</td><td>A code the server owner can set. The Admin pages and pairing ask for it.</td></tr>
+      <tr><td>Access Code</td><td>A code the server owner can set. The Admin pages ask for it, also for Add Device.</td></tr>
       <tr><td>arrow</td><td>A line with a head, drawn from a start to an end point.</td></tr>
       <tr><td>atlas</td><td>A set of printed sheets that join together, with a cover and an index page.</td></tr>
       <tr><td>device</td><td>A phone or tablet with the Fieldmap app.</td></tr>
@@ -732,7 +740,9 @@
       <tr><td>NetBird VPN</td><td>A service that connects the server and the paired devices in a private network
         over the internet. Used for remote access where the router can't open a port.</td></tr>
       <tr><td>offline area</td><td>Part of the map that the app keeps on the device.</td></tr>
-      <tr><td>pair</td><td>To allow a device to use the server over the internet.</td></tr>
+      <tr><td>Join Code</td><td>A code for one device, valid for 10 minutes, from <b>Add Device</b>. It joins the
+        device to the server, and pairs it while Remote Connectivity is enabled.</td></tr>
+      <tr><td>pair</td><td>To allow a device to use the server over the internet. A join code does it.</td></tr>
       <tr><td>port forwarding</td><td>A router setting that passes connections from the internet to the
         server.</td></tr>
       <tr><td>route</td><td>A line through up to 30 points, along roads and trails or straight. Each part between

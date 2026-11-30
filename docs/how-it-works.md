@@ -121,10 +121,15 @@ choice per scale in the print tool.
 
 ## Remote access
 
-- **Pairing on the home network only.** The app makes a key in the device's key store (the private half cannot be
-  read out again) and the server gives it a certificate for that key. The server is its own certificate authority; its
-  key stays in `data/remote/`. It pairs only while pairing is open, and only callers on the local network: a
-  request from outside, or one that came through any proxy or tunnel, is refused.
+- **Pairing with a join code, on the home network only.** The owner's **Add Device** makes a join code for one
+  device: 8 characters (about 40 bits), valid for 10 minutes and one use, kept in memory only. The QR code and link
+  carry it after `#` in the join page's address (`/join/#CODE`), the part a browser never sends, so no server log
+  holds it; the service never writes a code to its log either. The app makes a key in the device's key store (the
+  private half cannot be read out again) and sends it with the code (`POST /mapremote/join`); while remote access is
+  on, the server gives it a certificate for that key. The server is its own certificate authority; its key stays in
+  `data/remote/`. Only callers on the local network are answered: a request from outside, or one that came through
+  any proxy or tunnel, is refused. Five incorrect codes from one address lock it out for 10 minutes; 20 incorrect
+  codes from anywhere within 10 minutes close every open code.
 - **The router opens one port.** The server asks the home router to forward a random outside port to its gateway,
   the way games and video calls do (UPnP or NAT-PMP), renews it every quarter of an hour, and notes the address
   the router has outside. It also offers its own IPv6 address, which needs no forwarding, and opens the router's
@@ -142,9 +147,11 @@ choice per scale in the print tool.
 
 ### Security notes and tests
 
-- Anyone who can join the local network while pairing is open can pair a device. On an open hotspot, set
-  `REMOTE_PIN`. A VPN into the home network counts as the home network.
-- Pairing runs over the home network unencrypted: it assumes that network is trusted at that moment.
+- Anyone who can open the Devices page can press **Add Device**: on an open hotspot, set `REMOTE_PIN`, which the
+  Admin pages (and Add Device) then ask for. A join code itself needs no access code: it is the owner's word for one
+  device. A VPN into the home network counts as the home network.
+- Joining runs over the home network unencrypted: it assumes that network is trusted at that moment. A join code
+  seen by someone else on it can be used by them instead, within its 10 minutes; the Devices page shows who joined.
 - A device that was removed is told so the next time it tries from outside, and can be paired again at home.
 - The server's firewall closes SSH (port 22) to callers from outside the local network. From the local network, and
   through a VPN into it, SSH works as before. If you log in to the server from outside directly, put
@@ -164,8 +171,8 @@ choice per scale in the print tool.
 - **NetBird is only the road; the lock stays the same.** Devices reach the same gateway, with the same certificate,
   at the server's address in the NetBird network. A member of the NetBird network without a certificate of this server
   gets nothing. NetBird carries only TLS that it cannot read.
-- **The setup key is a secret, and only paired devices get it:** in the answer to pairing (`POST /mapremote/enrol`,
-  on the local network) and through the gateway with a paired certificate (`GET /mapremote/netbird`). Not in
+- **The setup key is a secret, and only paired devices get it:** in the answer to joining (`POST /mapremote/join`, to a
+  device that gets a certificate, on the local network) and through the gateway with a paired certificate (`GET /mapremote/netbird`). Not in
   `/mapremote/info`, not in a log, not on the page after it was saved. It is kept in `data/remote/netbird/setup-key`
   (only the owner of this folder can read it).
 - **The client is NetBird's own container** (`netbirdio/netbird`, the `netbird` service in the compose files, profile

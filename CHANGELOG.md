@@ -2,6 +2,17 @@
 
 ## Since v1.0.0
 
+- **Add Device replaces Start Pairing.** Each device now joins with a join code: **Add Device** on the Devices page
+  shows a QR code, a link to a new join page (`/join/`: Download App, Open in Fieldmap) and a code to type, valid for
+  10 minutes and one device. The app gets the server's address, its team defaults and, while Remote Connectivity is
+  enabled, its pairing in one go (`POST /mapremote/join`). Start Pairing, the 10-minute pairing window (also opened by
+  enabling Remote Connectivity), `POST /mapremote/enrol` and `./scripts/remote.sh pair` are gone, with no fallback:
+  the app needs the version with Join Server. Devices paired before keep working. `REMOTE_PIN` now guards Add Device
+  (and the Admin pages), not the device. Incorrect codes are limited per address and overall.
+- **Team Defaults** on Admin › Services: whether new devices start with location sharing and push-to-talk on, and
+  their Voice Quality (High, Medium, Low: Codec 2 at 3200, 1600, 700 bit/s). Given to a device when it joins, and in
+  `/mapremote/info`. Advice to the app only: the services' own switches are unchanged.
+
 - **Route cache on Debian's nginx.** `install-nginx.sh` makes `/var/cache/nginx`, which Debian's and Raspberry Pi
   OS's nginx do not have; without it nginx refused the route cache and routes were worked out every time. When
   nginx still refuses it, the installer now shows nginx's own reason. Run `sudo ./scripts/install-nginx.sh` again.
