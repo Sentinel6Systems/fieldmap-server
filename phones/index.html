@@ -482,7 +482,10 @@
     $("iso-key-new").hidden = !iso.managed;
     lastBox = info.forwarding.boxAddress;
     showDefaults(info.defaults);
-    if (joinCode) showJoin();
+    if (joinCode) {
+      showLeft();
+      if (Date.now() - joinAsked >= 3000) showJoin();
+    }
     $("phones").replaceChildren(...(list.devices.length ? list.devices.map((d) => {
       const row = document.createElement("div");
       row.className = "phone";
@@ -662,7 +665,8 @@
   $("recheck").onclick = () => { $("checked").textContent = "Retrying port mapping…"; act("recheck", {}); };
   // Add Device: a join code, shown as a QR code, a link to the join page and the code itself, until
   // it is used (then who joined), runs out, or is cancelled.
-  let joinCode = null, lastBox = "";
+  // The countdown runs here from the seconds the server gave; the server is asked every 3 s.
+  let joinCode = null, lastBox = "", joinUntil = 0, joinAsked = 0;
   function joinBase() {
     // The address this page was opened at, if devices can use it as it is (an IP address);
     // else the server's address on its network.
@@ -670,8 +674,13 @@
     const ip = /^(\d{1,3}\.){3}\d{1,3}$|^\[[0-9a-f:.]+\]$/i.test(location.hostname) && !/^127\.|^\[::1\]$/.test(location.hostname);
     return ip || !lastBox ? location.origin : `${location.protocol}//${lastBox}${location.port ? ":" + location.port : ""}`;
   }
+  function showLeft() {
+    const left = Math.max(0, Math.ceil((joinUntil - Date.now()) / 1000));
+    $("join-left").textContent = `Valid for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  }
   async function showJoin() {
     let state;
+    joinAsked = Date.now();
     // 404: the code ran out. Any other failure (the network, for a moment): the code stays shown.
     try { state = await call("join-codes", { action: "state", code: joinCode }); } catch (e) { if (e.status !== 404) return; state = null; }
     if (!joinCode) return;
@@ -684,12 +693,14 @@
       joinCode = null;
       return;
     }
-    $("join-left").textContent = `Valid for ${Math.floor(state.seconds / 60)}:${String(state.seconds % 60).padStart(2, "0")}`;
+    joinUntil = Date.now() + state.seconds * 1000;
+    showLeft();
   }
   $("add").onclick = async () => {
     let made;
     try { made = await call("join-codes", { action: "new" }); error(null); } catch (e) { return error(e); }
     joinCode = made.code;
+    joinUntil = Date.now() + made.seconds * 1000;
     const link = `${joinBase()}/join/#${joinCode}`;
     const qr = qrcode(0, "M");
     qr.addData(link);
