@@ -36,7 +36,7 @@ OkHttp uses for WebSockets by itself.
 | `GET /mapvoice/info` | `{"version": 1, "enabled": true, "maxTalk": 60, "codec": {...}, "keepDays": 7}`, also while off |
 | `GET /mapvoice/talk` | the WebSocket (below); `503 {"enabled": false}` while off |
 | `GET /mapvoice/clips?for=<uid>[,<uid>...][&since=<seq>]` | the recordings to everybody, to these devices, and from them, after `seq` |
-| `GET /mapvoice/clips/<id>` | one recording, `audio/ogg` (Ogg Opus) |
+| `GET /mapvoice/clips/<id>` | one recording, `audio/ogg` (Ogg Opus); a `Range` header resumes a broken download (below) |
 
 `/mapvoice/admin` is for the Devices page and is refused from outside.
 
@@ -60,6 +60,10 @@ GET /mapvoice/clips?for=test-phone-0001&since=1764300000
   listed, and `GET /clips/<id>` answers 404.
 - `to` is `"*"` or the uid it was for; `time` is the server's clock (UTC) when it started; `ms` its length.
 - The file is a standard Ogg Opus file (RFC 7845): Android's `MediaPlayer` plays it as it is.
+- **Resuming a download.** Every answer has `Accept-Ranges: bytes`. Send `Range: bytes=<N>-` (or `bytes=<N>-<M>`,
+  or `bytes=-<last N>`) for the rest: `206` with `Content-Range: bytes <first>-<last>/<size>`. A start at or past
+  the end: `416` with `Content-Range: bytes */<size>`. More than one range, or a header the server does not read:
+  `200` with the whole file. A recording never changes under its id, so no `If-Range` is needed.
 
 ## The WebSocket
 
@@ -74,17 +78,26 @@ Rules for frames from the app: each message in one frame (no fragments), masked 
 The first message, within 10 seconds:
 
 ```json
-{"type": "hello", "version": 1, "uid": "test-phone-0001", "name": "Alpha"}
+{"type": "hello", "version": 1, "uid": "test-phone-0001", "name": "Alpha", "silence": 8, "ahead": 8}
 ```
 
 `uid` and `name` follow the same rules as for live sharing and messages (uid: 8 to 64 letters, digits or hyphens;
-name: 1 to 24 characters, one line). The server answers:
+name: 1 to 24 characters, one line).
+
+`silence` and `ahead` are optional, for a slow link (poor mobile data, satellite) where sound arrives in bursts:
+seconds, numbers. `silence`: how long without a packet ends this device's transmission; `ahead`: how much sound
+this device may send ahead of the clock after a stall. Each is 2 seconds by default and at most 10: a value under 2
+counts as 2, over 10 as 10, and anything that is not a number as 2. They apply to this device's own transmissions.
+The server answers:
 
 ```json
-{"type": "welcome", "version": 1, "maxTalk": 60, "keepDays": 7,
- "codec": {"name": "opus", "channels": 1, "sampleRate": 16000, "bitrate": 16000, "frameMs": 40},
+{"type": "welcome", "version": 1, "maxTalk": 60, "keepDays": 7, "silence": 8, "ahead": 8,
+ "codec": {"name": "opus", "channels": 1, "sampleRate": 16000, "bitrate": 8000, "frameMs": 120},
  "people": [{"uid": "test-phone-0001", "name": "Alpha"}, {"uid": "test-phone-0002", "name": "Bravo"}]}
 ```
+
+`silence` and `ahead` in `welcome` are the values in use for this connection. A server from before they existed
+sends neither: then both are 2.
 
 `people` is everybody connected now, the device itself included. Whenever it changes, every device gets:
 
@@ -136,11 +149,11 @@ The server answers when the transmission has ended, for whatever reason:
 ```
 
 `reason`: `released`; `time` (`maxTalk` seconds reached: the app should tell the user and stop sending); `silence`
-(no packet for 2 seconds: a stalled network); `gone` (the person it was for left, or the connection was replaced).
+(no packet for `silence` seconds, 2 by default: a stalled network); `gone` (the person it was for left, or the connection was replaced).
 `kept`: whether it was recorded (shorter than 0.3 s, or the server's disk was full: not).
 
-Packets sent without the floor, packets that are not mono Opus, and sound sent faster than real time (more than 2
-seconds ahead of the clock) are dropped without a word.
+Packets sent without the floor, packets that are not mono Opus, and sound sent faster than real time (more than `ahead`
+seconds ahead of the clock, 2 by default) are dropped without a word.
 
 ### 3. Listen
 
@@ -193,9 +206,11 @@ the same entry `GET /clips` lists.
 The server checks only the first byte of each packet (Opus's TOC, RFC 6716 section 3.1): it must be mono, and at
 most 120 ms of sound. Anything Opus allows within that is passed on. What the app should send:
 
-- Opus, mono, 16 kHz input, about 16 kbit/s, 40 ms frames (`codec` in `welcome`). That is about 2 KB a second
-  of sound plus WebSocket and TLS framing, low enough for a weak mobile or mesh-backed link. Longer frames (60 ms)
-  save overhead; shorter ones (20 ms) cut delay. Android's `MediaCodec` has an Opus encoder from Android 10 (API 29)
+- Opus, mono, 16 kHz input, about 8 kbit/s, 120 ms per packet (`codec` in `welcome`: what the app sends, not
+  checked): six 20 ms frames in one packet (code 3, RFC 6716 section 3.2.5; VBR and padding are fine). That is
+  about 1 KB a second of sound, and only 8 packets a second to carry WebSocket, TCP and TLS framing, for a weak
+  mobile link. Fewer frames per packet cut delay at the cost of more framing. The server sends each packet on at
+  once (no batching, `TCP_NODELAY`). Android's `MediaCodec` has an Opus encoder from Android 10 (API 29)
   and a decoder from Android 5; on older devices bundle libopus.
 - The recordings assume an encoder delay of 312 samples at 48 kHz (`pre_skip` in the Ogg header), which is what
   libopus adds. Another encoder may cut a few milliseconds more or less at the start of a played recording.

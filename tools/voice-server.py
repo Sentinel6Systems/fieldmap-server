@@ -82,9 +82,10 @@ CLIPS = os.path.join(VOICE, "clips")                # the recordings: <id>.opus
 INDEX = os.path.join(VOICE, "clips.json")           # what they are: who, to whom, when, how long
 
 VERSION = 1
-CODEC = {"name": "opus", "channels": 1, "sampleRate": 16000, "bitrate": 16000, "frameMs": 40}
+CODEC = {"name": "opus", "channels": 1, "sampleRate": 16000, "bitrate": 8000, "frameMs": 120}   # what the app sends; told, not enforced
 MAX_TALK = 60                   # seconds one transmission may last, like a radio's time-out timer
 SILENCE = 2.0                   # seconds without a packet that end a transmission (a device that went quiet)
+MOST_WAIT = 10.0                # the most a device may ask for, in its hello, as its SILENCE and AHEAD (a slow link)
 MIN_KEEP = 0.3                  # seconds: a shorter transmission (a button touched by mistake) is not kept
 KEEP_DAYS = 7                   # a recording is kept this long at most
 HELLO_WITHIN = 10               # seconds a new connection has to say who it is
@@ -600,6 +601,7 @@ class Connection:
         self.since = clock()
         self.heard = clock()
         self.talk = None                # the Talk it holds
+        self.silence, self.ahead = SILENCE, AHEAD   # its own, as asked for in its hello
         self.out = queue.Queue(OUT_QUEUE)
         self.closed = threading.Event()
         self.dropped = 0
@@ -733,7 +735,7 @@ def sound(c, packet):
         except ValueError:
             return
         now = clock()
-        if (talk.samples + samples) / 48000 > now - talk.started + AHEAD:
+        if (talk.samples + samples) / 48000 > now - talk.started + c.ahead:
             return
         talk.samples += samples
         talk.last = now
@@ -768,8 +770,8 @@ def tick():
     outside that are due for another device check."""
     now = clock()
     with lock:
-        due = [(t.by, "silence" if now - t.last > SILENCE else "time") for t in talks.values()
-               if now - t.last > SILENCE or now - t.started > MAX_TALK]
+        due = [(t.by, "silence" if now - t.last > t.by.silence else "time") for t in talks.values()
+               if now - t.last > t.by.silence or now - t.started > MAX_TALK]
         listening = {d for t in talks.values() for d in t.listeners}
         recheck = [c for c in devices.values() if c.outside() and now - c.since > CHECK_AGAIN and not c.talk and c not in listening]
     for c, reason in due:
@@ -785,6 +787,14 @@ def watch():
             tick()
         except Exception:
             traceback.print_exc()
+
+
+def wait_time(value, default):
+    """A SILENCE or AHEAD a device asks for: seconds, from the default up to MOST_WAIT; the default
+    for anything else."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return default
+    return min(max(float(value), default), MOST_WAIT)
 
 
 def hello(c, message):
@@ -809,9 +819,11 @@ def hello(c, message):
             if c.who[0] != "box" and mine >= (MAX_PER_PHONE if c.outside() else MAX_PER_ADDRESS):
                 raise Closed(1013, "too many from this device")
         c.uid, c.name = uid, name
+        # A device on a slow link (satellite, poor cellular) may ask for longer: its sound comes in bursts.
+        c.silence, c.ahead = wait_time(message.get("silence"), SILENCE), wait_time(message.get("ahead"), AHEAD)
         devices[uid] = c
         c.send_json({"type": "welcome", "version": VERSION, "codec": CODEC, "maxTalk": MAX_TALK, "keepDays": KEEP_DAYS,
-                     "people": people()})
+                     "silence": c.silence, "ahead": c.ahead, "people": people()})
         # A transmission to everybody that is going on: heard from here on.
         for t in talks.values():
             if t.to == "*" and t.by is not old:
@@ -901,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(code, int) and code >= 400 and code != 503:
             sys.stderr.write("%s %s %s %s\n" % (self.log_date_time_string(), code, self.command, urlsplit(self.path).path[:80]))
 
-    def send(self, status, body=None, kind="application/json"):
+    def send(self, status, body=None, kind="application/json", headers=None):
         data = body if isinstance(body, bytes) else json.dumps(body).encode() if body is not None else b""
         if getattr(self, "unread", False):
             self.close_connection = True
@@ -910,6 +922,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         if self.close_connection:
             self.send_header("Connection", "close")
         self.end_headers()
@@ -977,12 +991,29 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/talk":
             return self.websocket(who)
         if clip:
-            return 200, clip_file(clip.group(1)), "audio/ogg"
+            return self.ranged(clip_file(clip.group(1)))
         query = re.fullmatch(r"for=([A-Za-z0-9,-]{8,600})(&since=([0-9]{1,18}))?", url.query)
         uids = query.group(1).split(",") if query else []
         if not query or not 1 <= len(uids) <= MAX_FOR or not all(ID.fullmatch(u) for u in uids):
             raise Refused(400, f"Ask with for=<uid> (up to {MAX_FOR}, separated by commas) and since=<seq>.")
         return 200, clips_for(uids, int(query.group(3)) if query.group(3) else None)
+
+    def ranged(self, data):
+        """A recording, or the part of it a Range header asks for (a download that broke goes on
+        from where it stopped): one range only, else all of it."""
+        size, whole = len(data), {"Accept-Ranges": "bytes"}
+        m = re.fullmatch(r"bytes=([0-9]{0,15})-([0-9]{0,15})", (self.headers.get("Range") or "").strip())
+        if not m or not (m.group(1) or m.group(2)):
+            return 200, data, "audio/ogg", whole
+        if m.group(1):
+            first, last = int(m.group(1)), min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+        else:
+            first, last = max(size - int(m.group(2)), 0), size - 1
+        if first >= size or last < first:
+            if m.group(1) and first >= size:
+                return 416, b"", "audio/ogg", {**whole, "Content-Range": f"bytes */{size}"}
+            return 200, data, "audio/ogg", whole
+        return 206, data[first:last + 1], "audio/ogg", {**whole, "Content-Range": f"bytes {first}-{last}/{size}"}
 
     def websocket(self, who):
         """Turns this request into the WebSocket, and holds the conversation on it."""
@@ -1055,6 +1086,9 @@ class Server(ThreadingHTTPServer):
     def process_request(self, request, client_address):
         if not self.busy.acquire(blocking=False):
             return self.shutdown_request(request)
+        if request.family != socket.AF_UNIX:
+            # Sound goes out in small frames, each as soon as it comes: never held back to fill a packet.
+            request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         super().process_request(request, client_address)
 
     def long_lived(self):

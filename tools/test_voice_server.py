@@ -40,7 +40,7 @@ PACKET = b"\x48" + bytes(range(40))
 class Device:
     """A device on the WebSocket: says hello, then sends and reads frames."""
 
-    def __init__(self, port, uid=None, name="Blue", headers=HOME, hello=True):
+    def __init__(self, port, uid=None, name="Blue", headers=HOME, hello=True, asks=None):
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
         key = RFC_KEY
         extra = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
@@ -57,7 +57,7 @@ class Device:
             raise AssertionError(f"wrong Sec-WebSocket-Accept: {self.accept}")
         self.uid = uid
         if hello and uid:
-            self.send({"type": "hello", "version": 1, "uid": uid, "name": name})
+            self.send({"type": "hello", "version": 1, "uid": uid, "name": name, **(asks or {})})
             self.welcome = self.expect("welcome")
 
     def frame(self, opcode, payload, fin=True):
@@ -129,19 +129,20 @@ class VoiceServerTest(unittest.TestCase):
         self.server.server_close()
         self.tmp.cleanup()
 
-    def device(self, uid, name="Blue", headers=HOME):
-        d = Device(self.port, uid, name, headers)
+    def device(self, uid, name="Blue", headers=HOME, asks=None):
+        d = Device(self.port, uid, name, headers, asks=asks)
         self.devices.append(d)
         return d
 
-    def ask(self, method, path, headers=HOME, body=None):
+    def ask(self, method, path, headers=HOME, body=None, full=False):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         conn.request(method, path, body=json.dumps(body) if body is not None else None,
                      headers={**headers, **({"Content-Type": "application/json"} if body is not None else {})})
         r = conn.getresponse()
         data = r.read()
         conn.close()
-        return r.status, (json.loads(data) if r.getheader("Content-Type") == "application/json" else data)
+        data = json.loads(data) if r.getheader("Content-Type") == "application/json" else data
+        return (r.status, data, r) if full else (r.status, data)
 
     def switch(self, value):
         self.assertEqual(self.ask("POST", "/admin", body={"on": value})[0], 200)
@@ -161,7 +162,11 @@ class VoiceServerTest(unittest.TestCase):
         self.assertEqual(samples(bytes([(11 << 3)])), 2880)  # SILK, 60 ms
         self.assertEqual(samples(bytes([(31 << 3) | 1])), 1920)   # CELT 20 ms, two frames
         self.assertEqual(samples(bytes([(16 << 3) | 3, 4])), 480)  # CELT 2.5 ms, four frames
-        for bad in (b"", bytes([0x48 | 4]), bytes([(11 << 3) | 3, 3]), bytes([(16 << 3) | 3]), bytes([(16 << 3) | 3, 0]), b"\x48" * 1276):
+        # What the app sends on a slow link: six 20 ms SILK wideband frames in one packet (code 3),
+        # with VBR and padding (RFC 6716 3.2.5); the frames' lengths and the padding are not read.
+        self.assertEqual(samples(bytes([(9 << 3) | 3, 0x80 | 0x40 | 6, 2]) + bytes(60)), 5760)
+        for bad in (b"", bytes([0x48 | 4]), bytes([(11 << 3) | 3, 3]), bytes([(16 << 3) | 3]), bytes([(16 << 3) | 3, 0]), b"\x48" * 1276,
+                    bytes([(9 << 3) | 3, 0xC0 | 7]) + bytes(60)):          # seven of them: 140 ms
             with self.assertRaises(ValueError, msg=bad[:3]):
                 samples(bad)
 
@@ -306,6 +311,34 @@ class VoiceServerTest(unittest.TestCase):
         self.assertEqual(b.expect("end")["reason"], "silence")
         self.assertEqual(a.expect("ended")["reason"], "silence")
 
+    def test_slow_link_asks_for_longer(self):
+        self.switch(True)
+        a = self.device(A, "Alpha")
+        self.assertEqual((a.welcome["silence"], a.welcome["ahead"]), (2, 2), "the defaults, also when not asked")
+        for asks, wanted in (({"silence": 8, "ahead": 30}, (8, 10)), ({"silence": 0.5, "ahead": "9"}, (2, 2)),
+                             ({"silence": True, "ahead": 6.5}, (2, 6.5))):
+            d = self.device(C, "Charlie", OTHER, asks)
+            self.assertEqual((d.welcome["silence"], d.welcome["ahead"]), wanted, asks)   # the next one replaces it
+        # Its talk goes on through a gap longer than the default's, and ends after its own.
+        b = self.device(B, "Bravo", OTHER, {"silence": 8, "ahead": 8})
+        b.send({"type": "talk", "to": "*"})
+        talk_id = b.expect("granted")["id"]
+        with self.vs.lock:
+            self.vs.talks[talk_id].last -= 5
+        self.vs.tick()
+        self.assertIn(talk_id, self.vs.talks)
+        with self.vs.lock:
+            self.vs.talks[talk_id].last -= 4
+        self.vs.tick()
+        self.assertEqual(b.expect("ended")["reason"], "silence")
+        # A burst after a stall: up to its own AHEAD of sound at once.
+        b.send({"type": "talk", "to": "*"})
+        b.expect("granted")
+        for _ in range(300):                                # 6 s of sound at once
+            b.sound()
+        b.send({"type": "release"})
+        self.assertGreaterEqual(b.expect("ended")["ms"], 6000)
+
     def test_time_out(self):
         self.switch(True)
         a = self.device(A)
@@ -422,6 +455,36 @@ class VoiceServerTest(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/admin", body={"deleteClips": True})[1]["clips"], 0)
         self.assertEqual(os.listdir(os.path.join(self.tmp.name, "clips")), [])
         self.assertEqual(self.ask("GET", "/clips/" + ids[2])[0], 404)
+
+    def test_recording_in_parts(self):
+        self.switch(True)
+        a = self.device(A)
+        a.send({"type": "talk", "to": "*"})
+        clip_id = a.expect("granted")["id"]
+        for _ in range(20):
+            a.sound()
+        a.send({"type": "release"})
+        a.expect("ended")
+        status, whole, r = self.ask("GET", "/clips/" + clip_id, full=True)
+        self.assertEqual((status, r.getheader("Accept-Ranges")), (200, "bytes"))
+        size = len(whole)
+        for asked, part, where in ((f"bytes=100-", whole[100:], f"100-{size - 1}"), ("bytes=10-19", whole[10:20], "10-19"),
+                                   ("bytes=-50", whole[-50:], f"{size - 50}-{size - 1}"), (f"bytes=5-{size + 99}", whole[5:], f"5-{size - 1}")):
+            status, data, r = self.ask("GET", "/clips/" + clip_id, {**HOME, "Range": asked}, full=True)
+            self.assertEqual((status, data, r.getheader("Content-Range")), (206, part, f"bytes {where}/{size}"), asked)
+        status, data, r = self.ask("GET", "/clips/" + clip_id, {**HOME, "Range": f"bytes={size}-"}, full=True)
+        self.assertEqual((status, r.getheader("Content-Range")), (416, f"bytes */{size}"))
+        for asked in ("bytes=0-9,20-29", "bytes=9-3", "items=0-9", "bytes=-"):     # all of it
+            self.assertEqual(self.ask("GET", "/clips/" + clip_id, {**HOME, "Range": asked})[:2], (200, whole), asked)
+
+    def test_no_delay(self):
+        self.switch(True)
+        a = self.device(A)
+        with self.vs.lock:
+            server_side = self.vs.devices[A].sock
+        self.assertEqual(server_side.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY), 1)
+        self.assertEqual(self.ask("GET", "/info")[1]["codec"]["frameMs"], 120)
+        a.gone()
 
     def test_bad_index_put_aside(self):
         with open(os.path.join(self.tmp.name, "clips.json"), "w") as f:

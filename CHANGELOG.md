@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Push-to-talk on slow links.** A device may ask, when it connects, for up to 10 seconds instead of 2 before a
+  stalled transmission ends, and for sound up to 10 seconds ahead after a stall (`silence`, `ahead`). Old apps keep
+  the 2 seconds. A broken download of a recording resumes (HTTP `Range`). Sound is sent on with no delay
+  (`TCP_NODELAY`). The server now tells devices to send 8 kbit/s in 120 ms packets; it accepts any Opus as before.
+  The app's side: `docs/push-to-talk.md`.
+
 - **Shared range cards on the map.** A range card shared from the app shows on the map in the browser as range card
   items, not plain markers: its targets as numbered dots, its observation point and sector, and in the Markers tab
   under **Range Cards**, with measured ranges and distance and bearing from the observation point. The map does not
