@@ -344,7 +344,7 @@
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, pin: $("code").value }) })
     .then(async (r) => {
       const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw Object.assign(new Error(data.error || "The server did not respond (HTTP " + r.status + ")."), data);
+      if (!r.ok) throw Object.assign(new Error(data.error || "The server did not respond (HTTP " + r.status + ")."), data, { status: r.status });
       return data;
     });
   const when = (seconds) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "Never";
@@ -666,12 +666,14 @@
   function joinBase() {
     // The address this page was opened at, if devices can use it as it is (an IP address);
     // else the server's address on its network.
-    const ip = /^(\d{1,3}\.){3}\d{1,3}$|^\[[0-9a-f:.]+\]$/i.test(location.hostname);
+    // Not this machine's own address (the page opened on the server itself): no device can use that.
+    const ip = /^(\d{1,3}\.){3}\d{1,3}$|^\[[0-9a-f:.]+\]$/i.test(location.hostname) && !/^127\.|^\[::1\]$/.test(location.hostname);
     return ip || !lastBox ? location.origin : `${location.protocol}//${lastBox}${location.port ? ":" + location.port : ""}`;
   }
   async function showJoin() {
     let state;
-    try { state = await call("join-codes", { action: "state", code: joinCode }); } catch (e) { state = null; }
+    // 404: the code ran out. Any other failure (the network, for a moment): the code stays shown.
+    try { state = await call("join-codes", { action: "state", code: joinCode }); } catch (e) { if (e.status !== 404) return; state = null; }
     if (!joinCode) return;
     if (!state || state.joined) {
       $("join").hidden = true;

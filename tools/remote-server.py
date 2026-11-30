@@ -1743,6 +1743,9 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 give_back(body.get("code"))
                 return self.send(400, {"error": str(e)})
+            except Exception:
+                give_back(body.get("code"))
+                raise
             with open(CA_CRT) as f:
                 ca = f.read()
             answer.update(paired=True, id=device["id"], name=device["name"], certificate=device["certificate"],
