@@ -33,12 +33,12 @@ OkHttp uses for WebSockets by itself.
 
 | Request | Answer |
 |---|---|
-| `GET /mapvoice/info` | `{"version": 1, "enabled": true, "maxTalk": 60, "codec": {...}, "keepDays": 7}`, also while off |
+| `GET /mapvoice/info` | `{"version": 1, "enabled": true, "maxTalk": 60, "codec": {...}, "codecs": ["opus", "codec2-1600", "codec2-700c"], "keepDays": 7}`, also while off |
 | `GET /mapvoice/talk` | the WebSocket (below); `503 {"enabled": false}` while off |
 | `GET /mapvoice/clips?for=<uid>[,<uid>...][&since=<seq>]` | the recordings to everybody, to these devices, and from them, after `seq` |
-| `GET /mapvoice/clips/<id>` | one recording, `audio/ogg` (Ogg Opus); a `Range` header resumes a broken download (below) |
+| `GET /mapvoice/clips/<id>` | one recording: `audio/ogg` (Ogg Opus) or `application/octet-stream` (.c2); a `Range` header resumes a broken download (below) |
 | `GET /mapvoice/upload/<id>?uid=<uid>` | how much of a talk being uploaded the server has (below) |
-| `PUT /mapvoice/upload/<id>?uid=&name=&to=&time=&total=&offset=` | the next part of a talk recorded on the device (below) |
+| `PUT /mapvoice/upload/<id>?uid=&name=&to=&time=&total=&offset=&codec=` | the next part of a talk recorded on the device (below) |
 
 `/mapvoice/admin` is for the Devices page and is refused from outside.
 
@@ -52,7 +52,7 @@ paired device), 404, 405, 426 (not a WebSocket request), 429 (too many requests:
 GET /mapvoice/clips?for=test-phone-0001&since=1764300000
 {"seq": 1764300042, "keepDays": 7, "clips": [
   {"seq": 1764300041, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*",
-   "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 9120}
+   "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 9120, "codec": "opus"}
 ]}
 ```
 
@@ -80,13 +80,15 @@ when the button is pressed. The device keeps each talk it records and uploads it
 An uploaded talk needs no floor (two may overlap), and lasts at most `maxTalk` seconds.
 
 ```
-PUT /mapvoice/upload/<id>?uid=<uid>&name=<name>&to=<"*" or uid>&time=<UTC>&total=<bytes>&offset=<N>
+PUT /mapvoice/upload/<id>?uid=<uid>&name=<name>&to=<"*" or uid>&time=<UTC>&total=<bytes>&offset=<N>&codec=<codec>
 Content-Type: application/octet-stream
 body: bytes N .. N+len-1 of the talk (at most 16 kB a part; the app sends 8 kB)
 ```
 
-- The talk: `FMPTT1` (6 bytes), then each Opus packet as a 16-bit big-endian length and its bytes. At most 64 kB
-  in all (`total`). Packets are checked as live sound (mono, at most 1275 bytes and 120 ms).
+- `codec`: as in `talk` (below); without it, `opus`. One codec for the whole talk; it may differ from the live
+  part it replaces.
+- The talk: `FMPTT1` (6 bytes), then each packet as a 16-bit big-endian length and its bytes. At most 64 kB
+  in all (`total`). Packets are checked as live sound (see "Sound").
 - `time`: when the talk started, on the device's clock, as `2026-01-31T12:00:00Z`. Query values are URL-encoded
   (`%20` or `+` for a space).
 - Answer: `200 {"have": <bytes the server has>, "done": false}` until the last part, then
@@ -154,17 +156,20 @@ When the user presses the button:
 
 ```json
 {"type": "talk", "to": "*"}
-{"type": "talk", "to": "test-phone-0002"}
+{"type": "talk", "to": "test-phone-0002", "codec": "codec2-1600"}
 ```
+
+`codec`: what the sound of this transmission is in, one of `codecs` in `welcome`: `opus` (without it),
+`codec2-1600` or `codec2-700c` (see "Sound"). The sender picks it, for each transmission.
 
 The answer is one of:
 
 ```json
-{"type": "granted", "id": "<32 hex>", "to": "*", "maxTalk": 60}
+{"type": "granted", "id": "<32 hex>", "to": "*", "maxTalk": 60, "codec": "opus"}
 {"type": "denied", "to": "*", "reason": "busy", "by": {"uid": "test-phone-0002", "name": "Bravo"}, "text": "Bravo is talking."}
 ```
 
-`reason` is one of `busy` (somebody has the floor: `by`), `offline` (that person is not connected), `talking` (this
+`reason` is one of `busy` (somebody has the floor: `by`), `codec` (the server does not take that codec), `offline` (that person is not connected), `talking` (this
 device already holds a floor: release it first), `often` (more than about one a second: wait), `bad` (the
 recipient is not a uid). `text` is plain words the app may show as they are.
 
@@ -185,7 +190,7 @@ When the user lets go:
 The server answers when the transmission has ended, for whatever reason:
 
 ```json
-{"type": "ended", "id": "<32 hex>", "ms": 4200, "reason": "released", "kept": true}
+{"type": "ended", "id": "<32 hex>", "ms": 4200, "reason": "released", "kept": true, "codec": "opus"}
 ```
 
 `reason`: `released`; `time` (`maxTalk` seconds reached: the app should tell the user and stop sending); `silence`
@@ -200,13 +205,13 @@ seconds ahead of the clock, 2 by default) are dropped without a word.
 When somebody starts talking to this device or to everybody:
 
 ```json
-{"type": "start", "stream": 7, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*", "time": "2026-11-28T17:40:35Z"}
+{"type": "start", "stream": 7, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*", "time": "2026-11-28T17:40:35Z", "codec": "codec2-1600"}
 ```
 
 Then binary messages: the first byte is the `stream` number (1 to 255), the rest one Opus packet. Then:
 
 ```json
-{"type": "end", "stream": 7, "id": "<32 hex>", "ms": 4200, "reason": "released"}
+{"type": "end", "stream": 7, "id": "<32 hex>", "ms": 4200, "reason": "released", "codec": "codec2-1600"}
 ```
 
 A device that connects while somebody talks to everybody gets `start` at once and hears the rest.
@@ -218,7 +223,7 @@ is.
 When a transmission was kept, the devices it concerns (everybody, or the two people) get:
 
 ```json
-{"type": "clip", "clip": {"seq": 1764300041, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*", "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 9120}}
+{"type": "clip", "clip": {"seq": 1764300041, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*", "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 9120, "codec": "opus"}}
 ```
 
 the same entry `GET /clips` lists.
@@ -243,8 +248,18 @@ the same entry `GET /clips` lists.
 
 ## Sound
 
-The server checks only the first byte of each packet (Opus's TOC, RFC 6716 section 3.1): it must be mono, and at
-most 120 ms of sound. Anything Opus allows within that is passed on. What the app should send:
+Each transmission is in one codec, named in `talk` and given to listeners in `start` (also `granted`, `end`,
+`ended`, and each recording's `codec`). A server from before codecs sends none of these: then it is `opus`.
+
+**Codec 2** (`codec2-1600`, `codec2-700c`; codec2.org, 8 kHz mono): each packet is a whole number of 40 ms frames,
+1 to 25 (at most 1 s), as `c2enc` packs them: 8 bytes a frame for 1600, 4 for 700C (28 bits). The app sends 12
+frames (480 ms) a packet. Anything else is dropped. Its length is the frames times 40 ms. Its recordings are
+Codec 2's own `.c2` file, as `c2enc` writes it and `c2dec` reads it: `C0 DE C2`, version `01 02`, the mode (`02`
+for 1600, `08` for 700C), flags `00`, then the frames; `application/octet-stream`. Android has no player for it: the app
+decodes it itself. The server never converts one codec into the other.
+
+**Opus**: the server checks only the first byte of each packet (Opus's TOC, RFC 6716 section 3.1): it must be mono,
+and at most 120 ms of sound. Anything Opus allows within that is passed on. What the app should send:
 
 - Opus, mono, 16 kHz input, about 8 kbit/s, 120 ms per packet (`codec` in `welcome`: what the app sends, not
   checked): six 20 ms frames in one packet (code 3, RFC 6716 section 3.2.5; VBR and padding are fine). That is
@@ -261,6 +276,6 @@ most 120 ms of sound. Anything Opus allows within that is passed on. What the ap
 - No sign-in beyond the gateway's certificate from outside, as for live sharing: anybody on the server's local network
   may connect while push-to-talk is on, and may list and play the recordings. The owner switch and the README say so.
 - No end-to-end encryption: the server stores the sound. From outside, the link to the gateway is TLS.
-- No mixing, no transcoding, no sound over the mesh radios (LoRa cannot carry it).
+- No mixing, no transcoding (a Codec 2 talk stays Codec 2), no sound over the mesh radios (LoRa cannot carry it).
 - A device removed from the list of paired devices, or remote access switched off, can keep a connection that is
   already open until the next device check (code 4002: at most 10 minutes, at the first moment nobody talks on it).

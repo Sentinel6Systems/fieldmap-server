@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Push-to-talk in Codec 2.** A device may send a transmission (or an upload) in Codec 2, at 1600 or 700 bit/s,
+  instead of Opus: a fifth or a tenth of the data, for the worst links. The codec is chosen per transmission and
+  given to the listeners; Codec 2 recordings are kept as `.c2` files, which the app plays itself. The server
+  checks that each packet is whole frames, at most 1 s, and never converts between codecs. `/mapvoice/info` lists
+  the codecs it takes.
+
 - **Push-to-talk on slow links.** A device may ask, when it connects, for up to 10 seconds instead of 2 before a
   stalled transmission ends, and for sound up to 10 seconds ahead after a stall (`silence`, `ahead`). Old apps keep
   the 2 seconds. A broken download of a recording resumes (HTTP `Range`). Sound is sent on with no delay

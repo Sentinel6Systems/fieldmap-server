@@ -7,16 +7,18 @@ messages. One person talks at a time on each: whoever asks while somebody else t
 who has the floor. Each transmission is also kept on the disk for a week, so a device that was
 away can play what it missed.
 
-The server never decodes the sound. The app encodes it as Opus (mono) and sends the packets
-over one WebSocket; the server checks each packet's length and duration, passes it on to the
-devices that are listening, and writes it into an Ogg Opus file (a standard file that
-Android's MediaPlayer plays). docs/push-to-talk.md is the app's side of all this.
+The server never decodes the sound. The app encodes it as Opus (mono), or as Codec 2 for a link
+that carries very little, and sends the packets over one WebSocket; the server checks each
+packet's length and duration, passes it on to the devices that are listening, and writes it into
+a file: Ogg Opus (a standard file that Android's MediaPlayer plays), or Codec 2's own .c2 (the app
+plays that itself). The sender picks the codec, per transmission. docs/push-to-talk.md is the
+app's side of all this.
 
 Off until the owner switches it on, on the Devices page. While off, nobody can connect, the
 recordings cannot be listened to, and the open connections are closed.
 
 What it answers (the web server and the gateway put /mapvoice/ in front):
-  GET    /info                  {"version", "enabled", "maxTalk", "codec", "keepDays"}, also while off
+  GET    /info                  {"version", "enabled", "maxTalk", "codec", "codecs", "keepDays"}, also while off
   GET    /talk                  the WebSocket (see "The conversation" below)
   GET    /clips?for=<uid>[,<uid>...][&since=<seq>]
                                 the recordings to everybody, to these devices, and from them
@@ -81,11 +83,18 @@ VOICE = os.path.abspath(os.environ.get("VOICE_DIR") or os.path.join(ROOT, "data"
 RUN = os.path.join(VOICE, "run")
 SOCKET = os.path.join(RUN, "voice.sock")
 SETTINGS = os.path.join(VOICE, "settings.json")     # the Devices page's switch
-CLIPS = os.path.join(VOICE, "clips")                # the recordings: <id>.opus
+CLIPS = os.path.join(VOICE, "clips")                # the recordings: <id>.opus or <id>.c2
 INDEX = os.path.join(VOICE, "clips.json")           # what they are: who, to whom, when, how long
 
 VERSION = 1
 CODEC = {"name": "opus", "channels": 1, "sampleRate": 16000, "bitrate": 8000, "frameMs": 120}   # what the app sends; told, not enforced
+# The codecs a transmission may be in: Opus, or Codec 2 (codec2.org) in one of two modes, each a
+# frame of 40 ms in a fixed number of bytes (c2enc's packing), and its number in a .c2 file's header.
+CODEC2 = {"codec2-1600": (8, 2), "codec2-700c": (4, 8)}
+CODECS = ["opus", *CODEC2]
+C2_MAGIC = b"\xc0\xde\xc2"
+MAX_C2_FRAMES = 25              # frames in one Codec 2 packet: 1 s
+CLIP_KEYS = ("seq", "id", "from", "name", "to", "time", "ms", "bytes", "codec")
 MAX_TALK = 60                   # seconds one transmission may last, like a radio's time-out timer
 SILENCE = 2.0                   # seconds without a packet that end a transmission (a device that went quiet)
 MOST_WAIT = 10.0                # the most a device may ask for, in its hello, as its SILENCE and AHEAD (a slow link)
@@ -247,6 +256,28 @@ def opus_samples(packet):
     return int(frame * count * 48)
 
 
+def packet_samples(codec, packet):
+    """A packet's length in 48 kHz samples, in its codec; ValueError for one that does not fit it."""
+    if codec == "opus":
+        return opus_samples(packet)
+    size = CODEC2[codec][0]
+    if not packet or len(packet) % size or len(packet) // size > MAX_C2_FRAMES:
+        raise ValueError(f"A {codec} packet is 1 to {MAX_C2_FRAMES} frames of {size} bytes.")
+    return len(packet) // size * 40 * 48
+
+
+def clip_data(codec, packets):
+    """A recording's file: Ogg Opus, or Codec 2's .c2 (c2enc's 7-byte header: magic, version 1.2,
+    mode, flags; then the frames)."""
+    if codec == "opus":
+        return ogg_opus(packets)
+    return C2_MAGIC + bytes([1, 2, CODEC2[codec][1], 0]) + b"".join(p for p, _ in packets)
+
+
+def clip_path(clip_id, codec):
+    return os.path.join(CLIPS, clip_id + (".opus" if codec == "opus" else ".c2"))
+
+
 # ---------- Ogg Opus files ----------
 
 # RFC 3533 (Ogg) and RFC 7845 (Opus in Ogg): pages of up to 255 segments, each with a
@@ -324,7 +355,8 @@ def clean_clip(entry):
     if entry.get("to") != "*":
         clean_id(entry.get("to"))
     return {"seq": int(entry["seq"]), "id": entry["id"], "from": clean_id(entry.get("from")), "name": clean_name(entry.get("name")),
-            "to": entry["to"], "time": str(entry["time"])[:40], "at": float(entry["at"]), "ms": int(entry["ms"]), "bytes": int(entry["bytes"])}
+            "to": entry["to"], "time": str(entry["time"])[:40], "at": float(entry["at"]), "ms": int(entry["ms"]), "bytes": int(entry["bytes"]),
+            "codec": entry.get("codec", "opus") if entry.get("codec", "opus") in CODECS else "opus"}
 
 
 def load_clips():
@@ -353,19 +385,23 @@ def load_clips():
             except OSError:
                 pass
             clips = {"seq": int(time.time()), "list": []}
-        there = {n[:-5] for n in os.listdir(CLIPS) if n.endswith(".opus") and CLIP_ID.fullmatch(n[:-5])}
-        clips["list"] = [c for c in clips["list"] if c["id"] in there]
-        for name in there - {c["id"] for c in clips["list"]}:
-            remove_file(name)
+        files = set(os.listdir(CLIPS))
+        clips["list"] = [c for c in clips["list"] if os.path.basename(clip_path(c["id"], c["codec"])) in files]
+        listed = {os.path.basename(clip_path(c["id"], c["codec"])) for c in clips["list"]}
+        for name in files - listed:
+            stem, ext = os.path.splitext(name)
+            if ext in (".opus", ".c2") and CLIP_ID.fullmatch(stem):
+                os.unlink(os.path.join(CLIPS, name))
         tidy()
         return clips
 
 
 def remove_file(clip_id):
-    try:
-        os.unlink(os.path.join(CLIPS, clip_id + ".opus"))
-    except OSError:
-        pass
+    for ext in (".opus", ".c2"):
+        try:
+            os.unlink(os.path.join(CLIPS, clip_id + ext))
+        except OSError:
+            pass
 
 
 def save_index():
@@ -391,7 +427,7 @@ def tidy(room=0):
 def keep_clip(talk):
     """Writes a transmission that has ended to the disk; its line in clips.json, or None when it
     was too short to keep, or the disk is full."""
-    data = ogg_opus(talk.packets)
+    data = clip_data(talk.codec, talk.packets)
     with lock:
         if not clips["seq"]:
             load_clips()
@@ -399,9 +435,9 @@ def keep_clip(talk):
             return None
         tidy(len(data))
         try:
-            write_private(os.path.join(CLIPS, talk.id + ".opus"), data)
+            write_private(clip_path(talk.id, talk.codec), data)
             entry = {"seq": clips["seq"] + 1, "id": talk.id, "from": talk.by.uid, "name": talk.by.name, "to": talk.to,
-                     "time": talk.time, "at": time.time(), "ms": talk.ms(), "bytes": len(data)}
+                     "time": talk.time, "at": time.time(), "ms": talk.ms(), "bytes": len(data), "codec": talk.codec}
             clips["list"].append(entry)
             clips["seq"] += 1
             save_index()
@@ -421,7 +457,7 @@ def keep_clip(talk):
 # same id, or is kept as a new one (a voice message). Uploaded talks need no floor and may overlap;
 # each is at most MAX_TALK seconds. The parts are kept in memory: after a restart the device starts
 # again from 0.
-uploads = {}                    # id -> {"uid", "name", "to", "time", "total", "data", "at", "clip"}
+uploads = {}                    # id -> {"uid", "name", "to", "time", "total", "codec", "data", "at", "clip"}
 
 
 def forget_uploads():
@@ -430,7 +466,7 @@ def forget_uploads():
         del uploads[i]
 
 
-def read_talk(data):
+def read_talk(data, codec="opus"):
     """The packets of an uploaded talk, as (packet, samples); ValueError in plain words otherwise."""
     if data[:len(UPLOAD_MAGIC)] != UPLOAD_MAGIC:
         raise ValueError("This is not a recorded talk (FMPTT1).")
@@ -442,7 +478,7 @@ def read_talk(data):
         packet = data[at + 2:at + 2 + n]
         if len(packet) != n:
             raise ValueError("The recorded talk is cut short.")
-        count = opus_samples(packet)
+        count = packet_samples(codec, packet)
         samples += count
         if samples > MAX_TALK * 48000:
             raise ValueError(f"A talk lasts at most {MAX_TALK} seconds.")
@@ -456,17 +492,18 @@ def read_talk(data):
 def store_upload(clip_id, u, packets):
     """Keeps a finished upload as a recording, in place of one with the same id (it gets a new seq);
     its line in clips.json, or None when the disk is full."""
-    data = ogg_opus(packets)
+    data = clip_data(u["codec"], packets)
     ms = sum(n for _, n in packets) // 48
     with lock:
         if not clips["seq"]:
             load_clips()
         clips["list"] = [c for c in clips["list"] if c["id"] != clip_id]
+        remove_file(clip_id)            # the live part, perhaps in the other codec
         tidy(len(data))
         try:
-            write_private(os.path.join(CLIPS, clip_id + ".opus"), data)
+            write_private(clip_path(clip_id, u["codec"]), data)
             entry = {"seq": clips["seq"] + 1, "id": clip_id, "from": u["uid"], "name": u["name"], "to": u["to"],
-                     "time": u["time"], "at": time.time(), "ms": ms, "bytes": len(data)}
+                     "time": u["time"], "at": time.time(), "ms": ms, "bytes": len(data), "codec": u["codec"]}
             clips["list"].append(entry)
             clips["seq"] += 1
             save_index()
@@ -480,7 +517,7 @@ def store_upload(clip_id, u, packets):
 
 def tell_clip(entry, uploaded=False):
     """A new recording: the devices it concerns are told."""
-    clip = {k: entry[k] for k in ("seq", "id", "from", "name", "to", "time", "ms", "bytes")}
+    clip = {k: entry[k] for k in CLIP_KEYS}
     if uploaded:
         clip["uploaded"] = True
     for d in list(devices.values()):
@@ -506,6 +543,9 @@ def upload_part(clip_id, q, part):
         to = q.get("to")
         if to != "*":
             clean_id(to, "recipient")
+        codec = q.get("codec") or "opus"
+        if codec not in CODECS:
+            raise ValueError("The codec must be one of " + ", ".join(CODECS) + ".")
         if not TIME.fullmatch(q.get("time") or ""):
             raise ValueError("The time must look like 2026-01-31T12:00:00Z.")
         total, offset = int(q.get("total") or ""), int(q.get("offset") or "")
@@ -523,14 +563,14 @@ def upload_part(clip_id, q, part):
                 raise Refused(403, "This talk is another device's.")
             if len(uploads) >= MAX_UPLOADS:
                 raise Refused(503, "The server is busy with other uploads. Try again later.")
-            u = uploads[clip_id] = {"uid": uid, "name": name, "to": to, "time": q["time"], "total": total,
+            u = uploads[clip_id] = {"uid": uid, "name": name, "to": to, "time": q["time"], "total": total, "codec": codec,
                                     "data": bytearray(), "at": clock(), "clip": None}
         if u["uid"] != uid:
             raise Refused(403, "This talk is another device's.")
         if u["clip"]:
             return 200, {"have": u["total"], "done": True, "clip": u["clip"]}
-        if total != u["total"]:
-            raise Refused(400, "The talk's size changed during its upload.")
+        if total != u["total"] or codec != u["codec"]:
+            raise Refused(400, "The talk's size or codec changed during its upload.")
         if offset != len(u["data"]):
             return 409, {"have": len(u["data"])}
         if not part or offset + len(part) > total:
@@ -541,7 +581,7 @@ def upload_part(clip_id, q, part):
             return 200, {"have": len(u["data"]), "done": False}
         data = bytes(u["data"])
     try:
-        packets = read_talk(data)
+        packets = read_talk(data, u["codec"])
     except ValueError as e:
         with lock:
             uploads.pop(clip_id, None)
@@ -551,7 +591,7 @@ def upload_part(clip_id, q, part):
         with lock:
             uploads.pop(clip_id, None)
         raise Refused(507, "The server could not keep the talk. Its disk may be full.")
-    clip = {k: entry[k] for k in ("seq", "id", "from", "name", "to", "time", "ms", "bytes")}
+    clip = {k: entry[k] for k in CLIP_KEYS}
     with lock:
         u["clip"], u["data"] = clip, bytearray()
     tell_clip(entry, uploaded=True)
@@ -566,20 +606,22 @@ def clips_for(uids, since=None):
         if tidy():
             save_index()
         wanted = set(uids)
-        found = [{k: c[k] for k in ("seq", "id", "from", "name", "to", "time", "ms", "bytes")} for c in clips["list"]
+        found = [{k: c[k] for k in CLIP_KEYS} for c in clips["list"]
                  if (c["to"] == "*" or c["to"] in wanted or c["from"] in wanted) and (since is None or c["seq"] > since)]
         return {"seq": clips["seq"], "keepDays": KEEP_DAYS, "clips": found}
 
 
 def clip_file(clip_id):
+    """A recording's bytes and its type."""
     with lock:
         if not clips["seq"]:
             load_clips()
-        if not any(c["id"] == clip_id for c in clips["list"]):
+        entry = next((c for c in clips["list"] if c["id"] == clip_id), None)
+        if entry is None:
             raise Refused(404, "This recording is not on the server (it may be older than a week).")
     try:
-        with open(os.path.join(CLIPS, clip_id + ".opus"), "rb") as f:
-            return f.read()
+        with open(clip_path(clip_id, entry["codec"]), "rb") as f:
+            return f.read(), "audio/ogg" if entry["codec"] == "opus" else "application/octet-stream"
     except OSError:
         raise Refused(404, "This recording is not on the server (it may be older than a week).")
 
@@ -730,9 +772,9 @@ class Talk:
     """One transmission: who speaks, to whom ("*" or a uid), the stream number its listeners
     know it by, and its packets so far."""
 
-    def __init__(self, by, to):
+    def __init__(self, by, to, codec="opus"):
         self.id = secrets.token_hex(16)
-        self.by, self.to = by, to
+        self.by, self.to, self.codec = by, to, codec
         self.time = now_text()
         self.started = self.last = clock()
         self.samples = 0
@@ -850,7 +892,10 @@ def busy_with(talk_to, me):
 
 def begin(c, message):
     """A device asks for the floor: the answer is "granted" (send the sound now) or "denied"."""
-    to = message.get("to")
+    to, codec = message.get("to"), message.get("codec", "opus")
+    if codec not in CODECS:
+        return c.send_json({"type": "denied", "to": to if isinstance(to, str) else None, "reason": "codec",
+                            "text": "This server takes sound in " + ", ".join(CODECS) + "."})
     if to != "*":
         try:
             clean_id(to, "recipient")
@@ -867,11 +912,12 @@ def begin(c, message):
         if other:
             return c.send_json({"type": "denied", "to": to, "reason": "busy", "by": {"uid": other.uid, "name": other.name},
                                 "text": f"{other.name} is talking."})
-        talk = Talk(c, to)
+        talk = Talk(c, to, codec)
         talk.listeners = [d for d in devices.values() if d is not c] if to == "*" else [devices[to]]
         talks[talk.id] = c.talk = talk
-        c.send_json({"type": "granted", "id": talk.id, "to": to, "maxTalk": MAX_TALK})
-        start = {"type": "start", "stream": talk.stream, "id": talk.id, "from": c.uid, "name": c.name, "to": to, "time": talk.time}
+        c.send_json({"type": "granted", "id": talk.id, "to": to, "maxTalk": MAX_TALK, "codec": codec})
+        start = {"type": "start", "stream": talk.stream, "id": talk.id, "from": c.uid, "name": c.name, "to": to, "time": talk.time,
+                 "codec": codec}
         for d in talk.listeners:
             d.send_json(start)
 
@@ -885,7 +931,7 @@ def sound(c, packet):
         if not talk:
             return
         try:
-            samples = opus_samples(packet)
+            samples = packet_samples(talk.codec, packet)
         except ValueError:
             return
         now = clock()
@@ -907,13 +953,13 @@ def finish(c, reason):
             return
         c.talk = None
         talks.pop(talk.id, None)
-    end = {"type": "end", "stream": talk.stream, "id": talk.id, "ms": talk.ms(), "reason": reason}
+    end = {"type": "end", "stream": talk.stream, "id": talk.id, "ms": talk.ms(), "reason": reason, "codec": talk.codec}
     for d in talk.listeners:
         d.send_json(end)
     with lock:
         uploaded = bool(uploads.get(talk.id, {}).get("clip"))  # the whole talk came already, uploaded: that one stays
     kept = keep_clip(talk) if talk.ms() >= MIN_KEEP * 1000 and not uploaded else None
-    c.send_json({"type": "ended", "id": talk.id, "ms": talk.ms(), "reason": reason, "kept": kept is not None})
+    c.send_json({"type": "ended", "id": talk.id, "ms": talk.ms(), "reason": reason, "kept": kept is not None, "codec": talk.codec})
     if kept:
         tell_clip(kept)
 
@@ -975,13 +1021,14 @@ def hello(c, message):
         # A device on a slow link (satellite, poor cellular) may ask for longer: its sound comes in bursts.
         c.silence, c.ahead = wait_time(message.get("silence"), SILENCE), wait_time(message.get("ahead"), AHEAD)
         devices[uid] = c
-        c.send_json({"type": "welcome", "version": VERSION, "codec": CODEC, "maxTalk": MAX_TALK, "keepDays": KEEP_DAYS,
+        c.send_json({"type": "welcome", "version": VERSION, "codec": CODEC, "codecs": CODECS, "maxTalk": MAX_TALK, "keepDays": KEEP_DAYS,
                      "silence": c.silence, "ahead": c.ahead, "people": people()})
         # A transmission to everybody that is going on: heard from here on.
         for t in talks.values():
             if t.to == "*" and t.by is not old:
                 t.listeners.append(c)
-                c.send_json({"type": "start", "stream": t.stream, "id": t.id, "from": t.by.uid, "name": t.by.name, "to": "*", "time": t.time})
+                c.send_json({"type": "start", "stream": t.stream, "id": t.id, "from": t.by.uid, "name": t.by.name, "to": "*", "time": t.time,
+                            "codec": t.codec})
         tell_everybody({"type": "people", "people": people()}, but=c)
     if old is not None:
         finish(old, "gone")
@@ -1139,13 +1186,13 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/admin":
             return self.admin(who)
         if url.path == "/info":
-            return 200, {"version": VERSION, "enabled": on, "maxTalk": MAX_TALK, "codec": CODEC, "keepDays": KEEP_DAYS}
+            return 200, {"version": VERSION, "enabled": on, "maxTalk": MAX_TALK, "codec": CODEC, "codecs": CODECS, "keepDays": KEEP_DAYS}
         if not on:
             return 503, {"enabled": False}
         if url.path == "/talk":
             return self.websocket(who)
         if clip:
-            return self.ranged(clip_file(clip.group(1)))
+            return self.ranged(*clip_file(clip.group(1)))
         if upload:
             return self.upload(upload.group(1), url.query)
         query = re.fullmatch(r"for=([A-Za-z0-9,-]{8,600})(&since=([0-9]{1,18}))?", url.query)
@@ -1175,22 +1222,22 @@ class Handler(BaseHTTPRequestHandler):
         self.unread = False
         return upload_part(clip_id, q, part)
 
-    def ranged(self, data):
+    def ranged(self, data, kind):
         """A recording, or the part of it a Range header asks for (a download that broke goes on
         from where it stopped): one range only, else all of it."""
         size, whole = len(data), {"Accept-Ranges": "bytes"}
         m = re.fullmatch(r"bytes=([0-9]{0,15})-([0-9]{0,15})", (self.headers.get("Range") or "").strip())
         if not m or not (m.group(1) or m.group(2)):
-            return 200, data, "audio/ogg", whole
+            return 200, data, kind, whole
         if m.group(1):
             first, last = int(m.group(1)), min(int(m.group(2)), size - 1) if m.group(2) else size - 1
         else:
             first, last = max(size - int(m.group(2)), 0), size - 1
         if first >= size or last < first:
             if m.group(1) and first >= size:
-                return 416, b"", "audio/ogg", {**whole, "Content-Range": f"bytes */{size}"}
-            return 200, data, "audio/ogg", whole
-        return 206, data[first:last + 1], "audio/ogg", {**whole, "Content-Range": f"bytes {first}-{last}/{size}"}
+                return 416, b"", kind, {**whole, "Content-Range": f"bytes */{size}"}
+            return 200, data, kind, whole
+        return 206, data[first:last + 1], kind, {**whole, "Content-Range": f"bytes {first}-{last}/{size}"}
 
     def websocket(self, who):
         """Turns this request into the WebSocket, and holds the conversation on it."""

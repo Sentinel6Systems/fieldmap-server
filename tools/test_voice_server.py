@@ -479,8 +479,9 @@ class VoiceServerTest(unittest.TestCase):
 
     # ---------- uploads ----------
 
-    def put(self, clip_id, data, offset, total=None, uid=A, name="Alpha", to="*", headers=HOME):
+    def put(self, clip_id, data, offset, total=None, uid=A, name="Alpha", to="*", headers=HOME, codec=None):
         q = f"uid={uid}&name={name.replace(' ', '%20')}&to={to}&time=2026-01-31T12:00:00Z&total={len(data) if total is None else total}&offset={offset}"
+        q += f"&codec={codec}" if codec else ""
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         conn.request("PUT", f"/upload/{clip_id}?{q}", body=data[offset:offset + 500] if total is None else data, headers=headers)
         r = conn.getresponse()
@@ -554,6 +555,76 @@ class VoiceServerTest(unittest.TestCase):
         self.assertEqual(conn.getresponse().status, 400, "no name, to, time, total, offset")
         conn.close()
         self.assertEqual(self.ask("PUT", "/clips/" + "ef" * 16)[0], 405)
+
+    # ---------- Codec 2 ----------
+
+    def test_codec2_packets(self):
+        samples = self.vs.packet_samples
+        self.assertEqual(samples("codec2-1600", bytes(8)), 1920)          # one frame: 40 ms
+        self.assertEqual(samples("codec2-1600", bytes(96)), 12 * 1920)    # what the app sends: 480 ms
+        self.assertEqual(samples("codec2-700c", bytes(100)), 25 * 1920)   # the most: 1 s
+        for codec, bad in (("codec2-1600", b""), ("codec2-1600", bytes(7)), ("codec2-1600", bytes(208)), ("codec2-700c", bytes(6)),
+                           ("codec2-700c", bytes(104))):
+            with self.assertRaises(ValueError, msg=(codec, len(bad))):
+                samples(codec, bad)
+        self.assertEqual(samples("opus", PACKET), 960)
+
+    def test_codec2_talk_relayed_and_kept(self):
+        self.switch(True)
+        a, b = self.device(A, "Alpha"), self.device(B, "Bravo", OTHER)
+        self.assertEqual(a.welcome["codecs"], ["opus", "codec2-1600", "codec2-700c"])
+        self.assertEqual(self.ask("GET", "/info")[1]["codecs"], ["opus", "codec2-1600", "codec2-700c"])
+        a.send({"type": "talk", "to": "*", "codec": "speex"})
+        self.assertEqual(a.expect("denied")["reason"], "codec")
+        a.send({"type": "talk", "to": "*", "codec": "codec2-700c"})
+        granted = a.expect("granted")
+        self.assertEqual(granted["codec"], "codec2-700c")
+        self.assertEqual(b.expect("start")["codec"], "codec2-700c")
+        frames = bytes(range(48))                           # 12 frames of 4 bytes: 480 ms
+        a.sound(frames)
+        self.assertEqual(b.read(), ("sound", (self.vs.talks[granted["id"]].stream, frames)))
+        a.sound(PACKET)                                     # Opus in a Codec 2 talk: dropped
+        a.sound(frames)
+        a.send({"type": "release"})
+        ended = a.expect("ended")
+        self.assertEqual((ended["ms"], ended["codec"], ended["kept"]), (960, "codec2-700c", True))
+        clip = b.expect("clip")["clip"]
+        self.assertEqual((clip["codec"], clip["ms"], clip["bytes"]), ("codec2-700c", 960, 7 + 96))
+        status, data, r = self.ask("GET", "/clips/" + granted["id"], full=True)
+        self.assertEqual((status, r.getheader("Content-Type")), (200, "application/octet-stream"))
+        self.assertEqual(data, b"\xc0\xde\xc2\x01\x02\x08\x00" + frames + frames, "c2enc's header, mode 8 (700C), then the frames")
+        self.assertEqual(self.ask("GET", "/clips/" + granted["id"], {**HOME, "Range": "bytes=7-"})[1], frames + frames)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp.name, "clips", granted["id"] + ".c2")))
+        # Read back as the service starts: the codec stays; a stray file goes.
+        open(os.path.join(self.tmp.name, "clips", "cd" * 16 + ".c2"), "wb").close()
+        self.vs.load_clips()
+        self.assertEqual([c["codec"] for c in self.vs.clips["list"]], ["codec2-700c"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "clips", "cd" * 16 + ".c2")))
+        # An Opus talk, by default, says so.
+        a.send({"type": "talk", "to": "*"})
+        self.assertEqual(a.expect("granted")["codec"], "opus")
+        self.assertEqual(b.expect("start")["codec"], "opus")
+
+    def test_codec2_upload_replaces_opus_part(self):
+        self.switch(True)
+        a = self.device(A, "Alpha")
+        a.send({"type": "talk", "to": "*"})
+        clip_id = a.expect("granted")["id"]
+        for _ in range(20):
+            a.sound()
+        a.send({"type": "release"})
+        a.expect("ended")
+        talk = self.vs.UPLOAD_MAGIC + b"".join(struct.pack("!H", 96) + bytes([i]) * 96 for i in range(3))   # 1.44 s of 1600
+        self.assertEqual(self.put(clip_id, talk, 0, total=len(talk), codec="speex")[0], 400)
+        self.assertEqual(self.put(clip_id, self.vs.UPLOAD_MAGIC + struct.pack("!H", 9) + bytes(9), 0, total=17, codec="codec2-1600")[0], 400,
+                         "not whole frames")
+        status, done = self.put(clip_id, talk, 0, total=len(talk), codec="codec2-1600")
+        self.assertEqual((status, done["clip"]["codec"], done["clip"]["ms"]), (200, "codec2-1600", 1440))
+        names = os.listdir(os.path.join(self.tmp.name, "clips"))
+        self.assertEqual(names, [clip_id + ".c2"], "the Opus part is gone")
+        data = self.ask("GET", "/clips/" + clip_id)[1]
+        self.assertEqual(data[:7], b"\xc0\xde\xc2\x01\x02\x02\x00")
+        self.assertEqual(len(data), 7 + 3 * 96)
 
     def test_no_delay(self):
         self.switch(True)
