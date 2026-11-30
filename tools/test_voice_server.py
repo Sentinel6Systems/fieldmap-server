@@ -33,8 +33,10 @@ A, B, C = "test-phone-0001", "test-phone-0002", "test-phone-0003"
 # RFC 6455 section 1.3's own example: the key a client sends, and the only right answer to it.
 # Every device here checks the answer, as real WebSocket clients (OkHttp in the app) do.
 RFC_KEY, RFC_ACCEPT = "dGhlIHNhbXBsZSBub25jZQ==", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-# An Opus packet: SILK wideband, one frame of 20 ms (TOC 0x48), and some bytes after it.
-PACKET = b"\x48" + bytes(range(40))
+# A Codec 2 packet at 3200 bit/s: one frame of 20 ms in 8 bytes. A talk asked for without a codec
+# is in this one (Device.send adds it; the server itself takes none without).
+CODEC = "codec2-3200"
+PACKET = bytes(range(1, 9))
 
 
 class Device:
@@ -67,6 +69,8 @@ class Device:
         self.sock.sendall(head + mask + bytes(b ^ mask[i & 3] for i, b in enumerate(payload)))
 
     def send(self, message):
+        if message.get("type") == "talk" and "codec" not in message:
+            message = {**message, "codec": CODEC}
         self.frame(1, json.dumps(message).encode())
 
     def sound(self, packet=PACKET):
@@ -154,41 +158,6 @@ class VoiceServerTest(unittest.TestCase):
             time.sleep(0.02)
         self.fail("never happened")
 
-    # ---------- Opus and Ogg ----------
-
-    def test_opus_lengths(self):
-        samples = self.vs.opus_samples
-        self.assertEqual(samples(b"\x48"), 960)             # SILK, 20 ms
-        self.assertEqual(samples(bytes([(11 << 3)])), 2880)  # SILK, 60 ms
-        self.assertEqual(samples(bytes([(31 << 3) | 1])), 1920)   # CELT 20 ms, two frames
-        self.assertEqual(samples(bytes([(16 << 3) | 3, 4])), 480)  # CELT 2.5 ms, four frames
-        # What the app sends on a slow link: six 20 ms SILK wideband frames in one packet (code 3),
-        # with VBR and padding (RFC 6716 3.2.5); the frames' lengths and the padding are not read.
-        self.assertEqual(samples(bytes([(9 << 3) | 3, 0x80 | 0x40 | 6, 2]) + bytes(60)), 5760)
-        for bad in (b"", bytes([0x48 | 4]), bytes([(11 << 3) | 3, 3]), bytes([(16 << 3) | 3]), bytes([(16 << 3) | 3, 0]), b"\x48" * 1276,
-                    bytes([(9 << 3) | 3, 0xC0 | 7]) + bytes(60)):          # seven of them: 140 ms
-            with self.assertRaises(ValueError, msg=bad[:3]):
-                samples(bad)
-
-    def test_ogg_pages_check_out(self):
-        packets = [(bytes([0x48]) + bytes([i]) * 300, 960) for i in range(120)]
-        data = self.vs.ogg_opus(packets)
-        pages, at, granule = [], 0, None
-        while at < len(data):
-            self.assertEqual(data[at:at + 4], b"OggS")
-            flags, granule, serial, sequence, crc, count = struct.unpack("<BqIIIB", data[at + 5:at + 27])
-            lacing = data[at + 27:at + 27 + count]
-            end = at + 27 + count + sum(lacing)
-            page = data[at:at + 22] + b"\0\0\0\0" + data[at + 26:end]
-            self.assertEqual(self.vs.ogg_crc(page), crc)
-            pages.append((flags, sequence))
-            at = end
-        self.assertEqual(pages[0], (2, 0))                  # beginning of the stream
-        self.assertEqual(pages[-1][0], 4)                   # its end
-        self.assertEqual([s for _, s in pages], list(range(len(pages))))
-        self.assertEqual(granule, 120 * 960)
-        self.assertIn(b"OpusHead", data[:100])
-
     # ---------- the switch, and who may ask ----------
 
     def test_off_by_default(self):
@@ -265,7 +234,7 @@ class VoiceServerTest(unittest.TestCase):
         self.assertEqual([c["id"] for c in listed["clips"]], [granted["id"]])
         self.assertEqual(self.ask("GET", f"/clips?for={B}&since={listed['seq']}")[1]["clips"], [])
         status, data = self.ask("GET", "/clips/" + granted["id"], OUTSIDE)
-        self.assertEqual((status, data[:4]), (200, b"OggS"))
+        self.assertEqual((status, data[:7]), (200, b"\xc0\xde\xc2\x01\x02\x00\x00"))
         self.assertEqual(self.ask("GET", "/admin")[1]["clips"], 1)
 
     def test_one_at_a_time(self):
@@ -446,13 +415,13 @@ class VoiceServerTest(unittest.TestCase):
             self.assertTrue(a.expect("ended")["kept"])
             time.sleep(0.1)
         files = sorted(os.listdir(os.path.join(self.tmp.name, "clips")))
-        self.assertEqual(files, sorted(i + ".opus" for i in ids))
+        self.assertEqual(files, sorted(i + ".c2" for i in ids))
         # Older than a week: gone at the next look.
         with self.vs.lock:
             self.vs.clips["list"][0]["at"] -= 8 * 86400
         listed = self.ask("GET", f"/clips?for={A}")[1]["clips"]
         self.assertEqual([c["id"] for c in listed], ids[1:])
-        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "clips", ids[0] + ".opus")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "clips", ids[0] + ".c2")))
         # Read back as the service starts: the same list.
         self.vs.load_clips()
         self.assertEqual([c["id"] for c in self.vs.clips["list"]], ids[1:])
@@ -514,7 +483,7 @@ class VoiceServerTest(unittest.TestCase):
 
     def put(self, clip_id, data, offset, total=None, uid=A, name="Alpha", to="*", headers=HOME, codec=None):
         q = f"uid={uid}&name={name.replace(' ', '%20')}&to={to}&time=2026-01-31T12:00:00Z&total={len(data) if total is None else total}&offset={offset}"
-        q += f"&codec={codec}" if codec else ""
+        q += f"&codec={codec or CODEC}"
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         conn.request("PUT", f"/upload/{clip_id}?{q}", body=data[offset:offset + 500] if total is None else data, headers=headers)
         r = conn.getresponse()
@@ -525,7 +494,8 @@ class VoiceServerTest(unittest.TestCase):
     def test_voice_message_uploaded(self):
         self.switch(True)
         b = self.device(B, "Bravo", OTHER)
-        talk = self.vs.UPLOAD_MAGIC + b"".join(struct.pack("!H", len(PACKET)) + PACKET for _ in range(30))   # 0.6 s
+        packet = PACKET * 10                                # 200 ms
+        talk = self.vs.UPLOAD_MAGIC + b"".join(struct.pack("!H", len(packet)) + packet for _ in range(18))   # 3.6 s, 1482 bytes
         clip_id = "ab" * 16
         self.assertEqual(self.ask("GET", f"/upload/{clip_id}?uid={A}")[0], 404, "nothing of it yet")
         self.assertEqual(self.put(clip_id, talk, 0), (200, {"have": 500, "done": False}))
@@ -535,10 +505,15 @@ class VoiceServerTest(unittest.TestCase):
         self.assertEqual(self.put(clip_id, talk, 500, uid=B, name="Bravo")[0], 403, "another device's")
         self.assertEqual(self.put(clip_id, talk, 500)[1]["have"], 1000)
         status, done = self.put(clip_id, talk, 1000)
-        self.assertEqual((status, done["have"], done["done"], done["clip"]["ms"], done["clip"]["name"]), (200, len(talk), True, 600, "Alpha"))
+        self.assertEqual((status, done["have"], done["done"], done["clip"]["ms"], done["clip"]["name"]), (200, len(talk), True, 3600, "Alpha"))
         heard = b.expect("clip")["clip"]
         self.assertEqual((heard["id"], heard["uploaded"], heard["time"]), (clip_id, True, "2026-01-31T12:00:00Z"))
-        self.assertEqual(self.ask("GET", "/clips/" + clip_id)[1][:4], b"OggS")
+        self.assertEqual(self.ask("GET", "/clips/" + clip_id)[1][:3], b"\xc0\xde\xc2")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request("PUT", f"/upload/{'12' * 16}?uid={A}&name=Alpha&to=*&time=2026-01-31T12:00:00Z&total={len(talk)}&offset=0",
+                     body=talk[:500], headers=HOME)
+        self.assertEqual(conn.getresponse().status, 400, "no codec: not taken")
+        conn.close()
         # Asked again (the answer was lost on the way): the same, once.
         self.assertEqual(self.put(clip_id, talk, 1000), (200, done))
         self.assertEqual(self.ask("GET", f"/upload/{clip_id}?uid={A}")[1], {"have": len(talk), "done": True})
@@ -602,13 +577,14 @@ class VoiceServerTest(unittest.TestCase):
                            ("codec2-700c", bytes(104)), ("codec2-3200", bytes(408)), ("codec2-3200", bytes(12))):
             with self.assertRaises(ValueError, msg=(codec, len(bad))):
                 samples(codec, bad)
-        self.assertEqual(samples("opus", PACKET), 960)
+        with self.assertRaises(KeyError):
+            samples("opus", PACKET)
 
     def test_codec2_talk_relayed_and_kept(self):
         self.switch(True)
         a, b = self.device(A, "Alpha"), self.device(B, "Bravo", OTHER)
-        self.assertEqual(a.welcome["codecs"], ["opus", "codec2-3200", "codec2-1600", "codec2-700c"])
-        self.assertEqual(self.ask("GET", "/info")[1]["codecs"], ["opus", "codec2-3200", "codec2-1600", "codec2-700c"])
+        self.assertEqual(a.welcome["codecs"], ["codec2-3200", "codec2-1600", "codec2-700c"])
+        self.assertEqual(self.ask("GET", "/info")[1]["codecs"], ["codec2-3200", "codec2-1600", "codec2-700c"])
         a.send({"type": "talk", "to": "*", "codec": "speex"})
         self.assertEqual(a.expect("denied")["reason"], "codec")
         a.send({"type": "talk", "to": "*", "codec": "codec2-700c"})
@@ -618,7 +594,7 @@ class VoiceServerTest(unittest.TestCase):
         frames = bytes(range(48))                           # 12 frames of 4 bytes: 480 ms
         a.sound(frames)
         self.assertEqual(b.read(), ("sound", (self.vs.talks[granted["id"]].stream, frames)))
-        a.sound(PACKET)                                     # Opus in a Codec 2 talk: dropped
+        a.sound(bytes(6))                                   # not whole frames: dropped
         a.sound(frames)
         a.send({"type": "release"})
         ended = a.expect("ended")
@@ -635,12 +611,12 @@ class VoiceServerTest(unittest.TestCase):
         self.vs.load_clips()
         self.assertEqual([c["codec"] for c in self.vs.clips["list"]], ["codec2-700c"])
         self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "clips", "cd" * 16 + ".c2")))
-        # An Opus talk, by default, says so.
-        a.send({"type": "talk", "to": "*"})
-        self.assertEqual(a.expect("granted")["codec"], "opus")
-        self.assertEqual(b.expect("start")["codec"], "opus")
+        # No codec, or Opus: no longer taken (the app always says which).
+        for asked in ({"type": "talk", "to": "*"}, {"type": "talk", "to": "*", "codec": "opus"}):
+            a.frame(1, json.dumps(asked).encode())
+            self.assertEqual(a.expect("denied")["reason"], "codec", asked)
 
-    def test_codec2_upload_replaces_opus_part(self):
+    def test_upload_in_another_mode_replaces_the_live_part(self):
         self.switch(True)
         a = self.device(A, "Alpha")
         a.send({"type": "talk", "to": "*"})
@@ -656,7 +632,7 @@ class VoiceServerTest(unittest.TestCase):
         status, done = self.put(clip_id, talk, 0, total=len(talk), codec="codec2-1600")
         self.assertEqual((status, done["clip"]["codec"], done["clip"]["ms"]), (200, "codec2-1600", 1440))
         names = os.listdir(os.path.join(self.tmp.name, "clips"))
-        self.assertEqual(names, [clip_id + ".c2"], "the Opus part is gone")
+        self.assertEqual(names, [clip_id + ".c2"], "the live part is gone")
         data = self.ask("GET", "/clips/" + clip_id)[1]
         self.assertEqual(data[:7], b"\xc0\xde\xc2\x01\x02\x02\x00")
         self.assertEqual(len(data), 7 + 3 * 96)
@@ -679,7 +655,6 @@ class VoiceServerTest(unittest.TestCase):
         with self.vs.lock:
             server_side = self.vs.devices[A].sock
         self.assertEqual(server_side.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY), 1)
-        self.assertEqual(self.ask("GET", "/info")[1]["codec"]["frameMs"], 120)
         a.gone()
 
     def test_bad_index_put_aside(self):
@@ -689,6 +664,17 @@ class VoiceServerTest(unittest.TestCase):
         self.vs.load_clips()
         self.assertEqual(self.vs.clips["list"], [])
         self.assertTrue(os.path.exists(os.path.join(self.tmp.name, "clips.json.bad")))
+        self.assertEqual(os.listdir(os.path.join(self.tmp.name, "clips")), [])
+
+    def test_opus_recordings_from_before_go_at_start(self):
+        entry = {"seq": 5, "id": "ef" * 16, "from": A, "name": "Alpha", "to": "*", "time": "2026-01-31T12:00:00Z", "at": time.time(),
+                 "ms": 1000, "bytes": 10}
+        with open(os.path.join(self.tmp.name, "clips.json"), "w") as f:
+            json.dump({"seq": 5, "list": [entry, {**entry, "id": "cd" * 16, "codec": "opus"}]}, f)
+        for name in ("ef" * 16 + ".opus", "cd" * 16 + ".opus"):
+            open(os.path.join(self.tmp.name, "clips", name), "wb").close()
+        self.vs.load_clips()
+        self.assertEqual((self.vs.clips["seq"], self.vs.clips["list"]), (5, []))
         self.assertEqual(os.listdir(os.path.join(self.tmp.name, "clips")), [])
 
     def test_queries(self):

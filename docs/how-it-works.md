@@ -242,9 +242,9 @@ choice per scale in the print tool.
 
 ## Push-to-talk
 
-- **A relay, not a phone exchange.** The app encodes the voice as Opus (mono, about 16 kbit/s) and sends the packets
-  over one WebSocket; `tools/voice-server.py` passes them on to the devices that listen, and writes them into an Ogg
-  Opus file. It never decodes sound, so a Raspberry Pi carries many devices, and nothing has to be downloaded or
+- **A relay, not a phone exchange.** The app encodes the voice as Codec 2 (mono, 3200, 1600 or 700 bit/s, the user's
+  Voice Quality) and sends the packets over one WebSocket; `tools/voice-server.py` passes them on to the devices
+  that listen, and writes them into a `.c2` file. It never decodes sound, so a Raspberry Pi carries many devices, and nothing has to be downloaded or
   compiled. Python's standard library, like the sharing service.
 - **No new port, no UDP.** The WebSocket goes over the same web server at home (`/mapvoice/`) and the same gateway
   from outside as everything else, so it works through the server's firewall and through either remote connectivity
@@ -269,7 +269,6 @@ choice per scale in the print tool.
   after 10 minutes, at a moment nobody talks on it, so that the check runs again: a removed device, or remote access
   switched off, ends an open connection within that time (other requests are refused at once).
 - Everything is limited: 100 devices, 4 connections per paired device and 25 per address at home, one transmission a
-  second, packets of at most 1275 bytes and 120 ms, JSON messages of at most 1 kB, no fragments.
+  second, packets of whole Codec 2 frames, at most 1 s (400 bytes), JSON messages of at most 1 kB, no fragments.
 - Tests: `python3 -m unittest tools/test_voice_server.py` (real WebSockets against the service in the test
-  process, the Ogg pages and their checksums, the floor, the limits, the recordings). Recordings were checked with
-  ffmpeg: real Opus packets written by the service decode at the right length.
+  process, the Codec 2 frames, the floor, the limits, the recordings and their `.c2` header).

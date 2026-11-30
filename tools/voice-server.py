@@ -8,23 +8,22 @@ who has the floor. Each transmission is also kept on the disk for a week, so a d
 away can play what it missed.
 
 The server never decodes the sound. The app encodes it as Codec 2 (3200, 1600 or 700C bit/s: the
-user's Voice Quality), or as Opus (mono), and sends the packets over one WebSocket; the server checks each
-packet's length and duration, passes it on to the devices that are listening, and writes it into
-a file: Ogg Opus (a standard file that Android's MediaPlayer plays), or Codec 2's own .c2 (the app
-plays that itself). The sender picks the codec, per transmission. docs/push-to-talk.md is the
+user's Voice Quality) and sends the packets over one WebSocket; the server checks each packet's
+length and duration, passes it on to the devices that are listening, and writes it into a file in
+Codec 2's own .c2 format (the app plays that itself). The sender picks the mode, per transmission. docs/push-to-talk.md is the
 app's side of all this.
 
 Off until the owner switches it on, on the Devices page. While off, nobody can connect, the
 recordings cannot be listened to, and the open connections are closed.
 
 What it answers (the web server and the gateway put /mapvoice/ in front):
-  GET    /info                  {"version", "enabled", "maxTalk", "codec", "codecs", "keepDays"}, also while off
+  GET    /info                  {"version", "enabled", "maxTalk", "codecs", "keepDays"}, also while off
   GET    /talk                  the WebSocket (see "The conversation" below)
   GET    /clips?for=<uid>[,<uid>...][&since=<seq>]
                                 the recordings to everybody, to these devices, and from them
-  GET    /clips/<id>            one recording (audio/ogg); one byte range of it with a Range header
+  GET    /clips/<id>            one recording (.c2, application/octet-stream); one byte range of it with a Range header
   GET    /upload/<id>?uid=<uid> how much of a talk being uploaded the server has: {"have"}
-  PUT    /upload/<id>?uid=&name=&to=&time=&total=&offset=
+  PUT    /upload/<id>?uid=&name=&to=&time=&codec=&total=&offset=
                                 the next part of a talk the device recorded (see "Uploads" below)
   GET    /admin                 for the Devices page: the switch, who is connected, the recordings
   POST   /admin                 {"on": true|false}: the switch; {"deleteClips": true}: every recording goes
@@ -83,18 +82,17 @@ VOICE = os.path.abspath(os.environ.get("VOICE_DIR") or os.path.join(ROOT, "data"
 RUN = os.path.join(VOICE, "run")
 SOCKET = os.path.join(RUN, "voice.sock")
 SETTINGS = os.path.join(VOICE, "settings.json")     # the Devices page's switch
-CLIPS = os.path.join(VOICE, "clips")                # the recordings: <id>.opus or <id>.c2
+CLIPS = os.path.join(VOICE, "clips")                # the recordings: <id>.c2
 INDEX = os.path.join(VOICE, "clips.json")           # what they are: who, to whom, when, how long
 
 VERSION = 1
-CODEC = {"name": "opus", "channels": 1, "sampleRate": 16000, "bitrate": 8000, "frameMs": 120}   # what the app sends; told, not enforced
-# The codecs a transmission may be in: Opus, or Codec 2 (codec2.org) in one of three modes, each a
-# frame of a fixed length in a fixed number of bytes (c2enc's packing): bytes, milliseconds, and its
+# The codecs a transmission may be in: Codec 2 (codec2.org) in one of three modes, each a frame of a fixed length in a fixed number of bytes (c2enc's packing): bytes, milliseconds, and its
 # number in a .c2 file's header.
 CODEC2 = {"codec2-3200": (8, 20, 0), "codec2-1600": (8, 40, 2), "codec2-700c": (4, 40, 8)}
-CODECS = ["opus", *CODEC2]
+CODECS = list(CODEC2)
 C2_MAGIC = b"\xc0\xde\xc2"
 MAX_C2_MS = 1000                # milliseconds of sound in one Codec 2 packet
+MAX_PACKET = max(size * (MAX_C2_MS // ms) for size, ms, _ in CODEC2.values())  # bytes of one packet: 1 s of the fastest mode
 CLIP_KEYS = ("seq", "id", "from", "name", "to", "time", "ms", "bytes", "codec")
 MAX_TALK = 60                   # seconds one transmission may last, like a radio's time-out timer
 SILENCE = 2.0                   # seconds without a packet that end a transmission (a device that went quiet)
@@ -108,8 +106,6 @@ CHECK_AGAIN = 600               # seconds after which a connection from outside 
 MAX_CONNECTIONS = 100           # devices connected at once
 MAX_PER_PHONE = 4               # ...of which with one paired device's certificate (one is normal)
 MAX_PER_ADDRESS = 25            # ...and from one address on the home network
-MAX_PACKET = 1275               # bytes of one Opus packet (Opus's own limit)
-MAX_PACKET_MS = 120             # milliseconds of sound in one packet (Opus's own limit)
 AHEAD = 2.0                     # seconds of sound a device may send ahead of the clock (a burst after a stall)
 MAX_TEXT_FRAME = 1024           # bytes of a JSON message on the WebSocket
 OUT_QUEUE = 256                 # messages waiting for one slow device; more and its sound is dropped
@@ -122,7 +118,6 @@ MAX_UPLOADS = 200               # uploads under way, or finished and remembered,
 UPLOAD_DAYS = 1                 # an unfinished upload is forgotten after this; a finished one is remembered as long
 ADMIN_BYTES = 1024
 MAX_BUSY = 32                   # plain requests answered at the same time (WebSockets are counted apart)
-PRE_SKIP = 312                  # Ogg Opus pre-skip in 48 kHz samples: what Opus encoders add at the start
 
 # Per caller, as (a second, burst): every request; transmissions asked for; the switch (the
 # box's code must not be guessable by trying).
@@ -228,44 +223,11 @@ def set_enabled(value):
         c.close(4003, "disabled")
 
 
-# ---------- Opus packets ----------
-
-# The first byte of an Opus packet (RFC 6716, 3.1) says how long each of its frames is and how
-# many there are. That is all the server reads of the sound.
-SILK_MS = (10, 20, 40, 60)
-HYBRID_MS = (10, 20)
-CELT_MS = (2.5, 5, 10, 20)
-
-
-def opus_samples(packet):
-    """The packet's length in 48 kHz samples; ValueError for one that is not mono Opus within
-    Opus's limits."""
-    if not 1 <= len(packet) <= MAX_PACKET:
-        raise ValueError("An Opus packet has 1 to 1275 bytes.")
-    toc = packet[0]
-    config, stereo, code = toc >> 3, toc & 4, toc & 3
-    if stereo:
-        raise ValueError("Send mono sound.")
-    frame = SILK_MS[config % 4] if config < 12 else HYBRID_MS[config % 2] if config < 16 else CELT_MS[config % 4]
-    if code == 0:
-        count = 1
-    elif code in (1, 2):
-        count = 2
-    else:
-        if len(packet) < 2:
-            raise ValueError("The Opus packet is cut short.")
-        count = packet[1] & 0x3F
-        if count == 0:
-            raise ValueError("The Opus packet has no frames.")
-    if frame * count > MAX_PACKET_MS:
-        raise ValueError("An Opus packet holds at most 120 ms of sound.")
-    return int(frame * count * 48)
-
+# ---------- Codec 2 packets ----------
 
 def packet_samples(codec, packet):
-    """A packet's length in 48 kHz samples, in its codec; ValueError for one that does not fit it."""
-    if codec == "opus":
-        return opus_samples(packet)
+    """A packet's length in 48 kHz samples, in its codec; ValueError for one that does not fit it.
+    The frames are all the server reads of the sound."""
     size, ms, _ = CODEC2[codec]
     most = MAX_C2_MS // ms
     if not packet or len(packet) % size or len(packet) // size > most:
@@ -274,75 +236,18 @@ def packet_samples(codec, packet):
 
 
 def clip_data(codec, packets):
-    """A recording's file: Ogg Opus, or Codec 2's .c2 (c2enc's 7-byte header: magic, version 1.2,
-    mode, flags; then the frames)."""
-    if codec == "opus":
-        return ogg_opus(packets)
+    """A recording's file: Codec 2's .c2 (c2enc's 7-byte header: magic, version 1.2, mode, flags;
+    then the frames)."""
     return C2_MAGIC + bytes([1, 2, CODEC2[codec][2], 0]) + b"".join(p for p, _ in packets)
 
 
 def clip_path(clip_id, codec):
-    return os.path.join(CLIPS, clip_id + (".opus" if codec == "opus" else ".c2"))
-
-
-# ---------- Ogg Opus files ----------
-
-# RFC 3533 (Ogg) and RFC 7845 (Opus in Ogg): pages of up to 255 segments, each with a
-# checksum of its own (CRC-32, polynomial 0x04C11DB7, not reflected: not zlib's).
-def _crc_table():
-    table = []
-    for i in range(256):
-        r = i << 24
-        for _ in range(8):
-            r = ((r << 1) ^ 0x04C11DB7) if r & 0x80000000 else r << 1
-        table.append(r & 0xFFFFFFFF)
-    return table
-
-
-CRC_TABLE = _crc_table()
-
-
-def ogg_crc(data):
-    crc = 0
-    for b in data:
-        crc = ((crc << 8) & 0xFFFFFFFF) ^ CRC_TABLE[((crc >> 24) ^ b) & 0xFF]
-    return crc
-
-
-def ogg_page(serial, sequence, granule, packets, flags=0):
-    """One page holding whole packets (the caller keeps it under 255 segments)."""
-    lacing = b""
-    for p in packets:
-        lacing += b"\xff" * (len(p) // 255) + bytes([len(p) % 255])
-    header = struct.pack("<4sBBqIIIB", b"OggS", 0, flags, granule, serial, sequence, 0, len(lacing)) + lacing
-    body = b"".join(packets)
-    crc = ogg_crc(header + body)
-    return header[:22] + struct.pack("<I", crc) + header[26:] + body
-
-
-def ogg_opus(packets, rate=CODEC["sampleRate"]):
-    """An Ogg Opus file of these packets, each given as (bytes, samples at 48 kHz)."""
-    serial = secrets.randbits(32)
-    head = b"OpusHead" + struct.pack("<BBHIhB", 1, 1, PRE_SKIP, rate, 0, 0)
-    vendor = b"fieldmap-server"
-    tags = b"OpusTags" + struct.pack("<I", len(vendor)) + vendor + struct.pack("<I", 0)
-    out = [ogg_page(serial, 0, 0, [head], flags=2), ogg_page(serial, 1, 0, [tags])]
-    sequence, granule, page, segments = 2, 0, [], 0
-    for i, (data, samples) in enumerate(packets):
-        need = len(data) // 255 + 1
-        if page and (segments + need > 255 or len(page) >= 50):
-            out.append(ogg_page(serial, sequence, granule, page))
-            sequence, page, segments = sequence + 1, [], 0
-        page.append(data)
-        segments += need
-        granule += samples
-    out.append(ogg_page(serial, sequence, granule, page, flags=4))     # the last page: end of stream
-    return b"".join(out)
+    return os.path.join(CLIPS, clip_id + ".c2")
 
 
 # ---------- recordings: on the disk, for a week at most ----------
 
-# Every transmission is kept as an Ogg Opus file in data/voice/clips/, with a line in
+# Every transmission is kept as a .c2 file in data/voice/clips/, with a line in
 # clips.json: who spoke, to whom, when, how long. A device asks for those to everybody, to
 # itself and from itself (by its uid), as with messages; like messages, they are for the
 # people of this server: anybody who may connect here may listen to them. Older than a week,
@@ -363,7 +268,14 @@ def clean_clip(entry):
         clean_id(entry.get("to"))
     return {"seq": int(entry["seq"]), "id": entry["id"], "from": clean_id(entry.get("from")), "name": clean_name(entry.get("name")),
             "to": entry["to"], "time": str(entry["time"])[:40], "at": float(entry["at"]), "ms": int(entry["ms"]), "bytes": int(entry["bytes"]),
-            "codec": entry.get("codec", "opus") if entry.get("codec", "opus") in CODECS else "opus"}
+            "codec": clean_codec(entry.get("codec"))}
+
+
+def clean_codec(value):
+    """One of CODECS; ValueError otherwise (a recording in Opus, which this server no longer takes)."""
+    if value not in CODECS:
+        raise ValueError("The codec must be one of " + ", ".join(CODECS) + ".")
+    return value
 
 
 def load_clips():
@@ -397,7 +309,7 @@ def load_clips():
         listed = {os.path.basename(clip_path(c["id"], c["codec"])) for c in clips["list"]}
         for name in files - listed:
             stem, ext = os.path.splitext(name)
-            if ext in (".opus", ".c2") and CLIP_ID.fullmatch(stem):
+            if ext in (".opus", ".c2") and CLIP_ID.fullmatch(stem):     # .opus: from before Codec 2 only
                 os.unlink(os.path.join(CLIPS, name))
         for i in tidy():
             remove_file(i)
@@ -405,11 +317,10 @@ def load_clips():
 
 
 def remove_file(clip_id):
-    for ext in (".opus", ".c2"):
-        try:
-            os.unlink(os.path.join(CLIPS, clip_id + ext))
-        except OSError:
-            pass
+    try:
+        os.unlink(clip_path(clip_id, None))
+    except OSError:
+        pass
 
 
 def save_index():
@@ -442,7 +353,7 @@ def add_clip(clip_id, data, line, replace=False):
                 load_clips()
             if len(data) > max_bytes():
                 return None
-            gone = [clip_id] if replace else []     # the live part, perhaps in the other codec
+            gone = [clip_id] if replace else []     # the live part
             clips["list"] = [c for c in clips["list"] if c["id"] not in gone]
             gone += tidy(len(data))
         for i in gone:
@@ -491,7 +402,7 @@ def forget_uploads():
         del uploads[i]
 
 
-def read_talk(data, codec="opus"):
+def read_talk(data, codec):
     """The packets of an uploaded talk, as (packet, samples); ValueError in plain words otherwise."""
     if data[:len(UPLOAD_MAGIC)] != UPLOAD_MAGIC:
         raise ValueError("This is not a recorded talk (FMPTT1).")
@@ -550,9 +461,7 @@ def upload_part(clip_id, q, part):
         to = q.get("to")
         if to != "*":
             clean_id(to, "recipient")
-        codec = q.get("codec") or "opus"
-        if codec not in CODECS:
-            raise ValueError("The codec must be one of " + ", ".join(CODECS) + ".")
+        codec = clean_codec(q.get("codec"))
         if not TIME.fullmatch(q.get("time") or ""):
             raise ValueError("The time must look like 2026-01-31T12:00:00Z.")
         total, offset = int(q.get("total") or ""), int(q.get("offset") or "")
@@ -636,7 +545,7 @@ def clip_file(clip_id):
             raise Refused(404, "This recording is not on the server (it may be older than a week).")
     try:
         with open(clip_path(clip_id, entry["codec"]), "rb") as f:
-            return f.read(), "audio/ogg" if entry["codec"] == "opus" else "application/octet-stream"
+            return f.read(), "application/octet-stream"
     except OSError:
         raise Refused(404, "This recording is not on the server (it may be older than a week).")
 
@@ -789,7 +698,7 @@ class Talk:
     """One transmission: who speaks, to whom ("*" or a uid), the stream number its listeners
     know it by, and its packets so far."""
 
-    def __init__(self, by, to, codec="opus"):
+    def __init__(self, by, to, codec):
         self.id = secrets.token_hex(16)
         self.by, self.to, self.codec = by, to, codec
         self.time = now_text()
@@ -909,7 +818,7 @@ def busy_with(talk_to, me):
 
 def begin(c, message):
     """A device asks for the floor: the answer is "granted" (send the sound now) or "denied"."""
-    to, codec = message.get("to"), message.get("codec", "opus")
+    to, codec = message.get("to"), message.get("codec")
     if codec not in CODECS:
         return c.send_json({"type": "denied", "to": to if isinstance(to, str) else None, "reason": "codec",
                             "text": "This server takes sound in " + ", ".join(CODECS) + "."})
@@ -941,7 +850,7 @@ def begin(c, message):
 
 def sound(c, packet):
     """A packet of the transmission `c` holds: passed on, and kept. Packets without the floor,
-    and those that are not mono Opus, are dropped; a device that sends faster than it speaks loses
+    and those that are not whole frames of its codec, are dropped; a device that sends faster than it speaks loses
     what is ahead of the clock."""
     with lock:
         talk = c.talk
@@ -1038,7 +947,7 @@ def hello(c, message):
         # A device on a slow link (satellite, poor cellular) may ask for longer: its sound comes in bursts.
         c.silence, c.ahead = wait_time(message.get("silence"), SILENCE), wait_time(message.get("ahead"), AHEAD)
         devices[uid] = c
-        c.send_json({"type": "welcome", "version": VERSION, "codec": CODEC, "codecs": CODECS, "maxTalk": MAX_TALK, "keepDays": KEEP_DAYS,
+        c.send_json({"type": "welcome", "version": VERSION, "codecs": CODECS, "maxTalk": MAX_TALK, "keepDays": KEEP_DAYS,
                      "silence": c.silence, "ahead": c.ahead, "people": people()})
         # A transmission to everybody that is going on: heard from here on.
         for t in talks.values():
@@ -1207,7 +1116,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/admin":
             return self.admin(who)
         if url.path == "/info":
-            return 200, {"version": VERSION, "enabled": on, "maxTalk": MAX_TALK, "codec": CODEC, "codecs": CODECS, "keepDays": KEEP_DAYS}
+            return 200, {"version": VERSION, "enabled": on, "maxTalk": MAX_TALK, "codecs": CODECS, "keepDays": KEEP_DAYS}
         if not on:
             return 503, {"enabled": False}
         if url.path == "/talk":

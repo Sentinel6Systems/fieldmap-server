@@ -806,10 +806,10 @@ course and speed), not CoT itself: TAK clients cannot connect to it.
 
 | The app asks | For |
 |---|---|
-| `GET /mapvoice/info` | whether push-to-talk is on, and the sound format |
-| `GET /mapvoice/talk` | the WebSocket: who is connected, the floor (`talk`, `release`), and the sound as Opus packets |
+| `GET /mapvoice/info` | whether push-to-talk is on, and the codecs it takes |
+| `GET /mapvoice/talk` | the WebSocket: who is connected, the floor (`talk`, `release`), and the sound as Codec 2 packets |
 | `GET /mapvoice/clips?for=<uid>&since=<seq>` | the recordings it may play (to everybody, to it, from it) |
-| `GET /mapvoice/clips/<id>` | one recording, an Ogg Opus file |
+| `GET /mapvoice/clips/<id>` | one recording, a Codec 2 `.c2` file |
 
 The whole contract for the app is in [push-to-talk.md](push-to-talk.md). Recordings are in `data/voice/clips/`,
 kept 7 days and at most `VOICE_MAX_MB` (256) together; the oldest go first. Beside a machine's own nginx the

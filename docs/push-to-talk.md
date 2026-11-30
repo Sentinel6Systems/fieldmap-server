@@ -7,11 +7,11 @@ voice. It is version 1. The server is the reference: where this text and the ser
 ## In short
 
 - One WebSocket per device, at `/mapvoice/talk`. JSON text messages for control, binary messages for sound.
-- Sound is Opus, mono. The app encodes and decodes; the server never decodes, it only passes packets on and
-  records them.
+- Sound is Codec 2 (3200, 1600 or 700C bit/s), mono. The app encodes and decodes; the server never decodes, it
+  only passes packets on and records them.
 - Two ways to talk: to everybody on the server (`"*"`), or to one person (their `uid`), as with messages.
 - One person talks at a time: on `"*"`, and to each person. Whoever asks while the floor is taken is told who has it.
-- Every transmission of 0.3 s or more is kept on the server for 7 days as an Ogg Opus file. The app lists and
+- Every transmission of 0.3 s or more is kept on the server for 7 days as a `.c2` file. The app lists and
   plays them over plain HTTP.
 - Off by default. The owner switches it on under **Admin > Services > Push-to-Talk**. `GET /mapvoice/info` tells the
   app whether it is on.
@@ -33,10 +33,10 @@ OkHttp uses for WebSockets by itself.
 
 | Request | Answer |
 |---|---|
-| `GET /mapvoice/info` | `{"version": 1, "enabled": true, "maxTalk": 60, "codec": {...}, "codecs": ["opus", "codec2-3200", "codec2-1600", "codec2-700c"], "keepDays": 7}`, also while off |
+| `GET /mapvoice/info` | `{"version": 1, "enabled": true, "maxTalk": 60, "codecs": ["codec2-3200", "codec2-1600", "codec2-700c"], "keepDays": 7}`, also while off |
 | `GET /mapvoice/talk` | the WebSocket (below); `503 {"enabled": false}` while off |
 | `GET /mapvoice/clips?for=<uid>[,<uid>...][&since=<seq>]` | the recordings to everybody, to these devices, and from them, after `seq` |
-| `GET /mapvoice/clips/<id>` | one recording: `audio/ogg` (Ogg Opus) or `application/octet-stream` (.c2); a `Range` header resumes a broken download (below) |
+| `GET /mapvoice/clips/<id>` | one recording: `application/octet-stream` (.c2); a `Range` header resumes a broken download (below) |
 | `GET /mapvoice/upload/<id>?uid=<uid>` | how much of a talk being uploaded the server has (below) |
 | `PUT /mapvoice/upload/<id>?uid=&name=&to=&time=&total=&offset=&codec=` | the next part of a talk recorded on the device (below) |
 
@@ -52,7 +52,7 @@ paired device), 404, 405, 426 (not a WebSocket request), 429 (too many requests:
 GET /mapvoice/clips?for=test-phone-0001&since=1764300000
 {"seq": 1764300042, "keepDays": 7, "clips": [
   {"seq": 1764300041, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*",
-   "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 9120, "codec": "opus"}
+   "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 2107, "codec": "codec2-3200"}
 ]}
 ```
 
@@ -61,7 +61,7 @@ GET /mapvoice/clips?for=test-phone-0001&since=1764300000
   one seen. A recording that is gone (older than `keepDays`, or the server needed the room) is simply no longer
   listed, and `GET /clips/<id>` answers 404.
 - `to` is `"*"` or the uid it was for; `time` is the server's clock (UTC) when it started; `ms` its length.
-- The file is a standard Ogg Opus file (RFC 7845): Android's `MediaPlayer` plays it as it is.
+- The file is Codec 2's own `.c2` file (see "Sound"): the app decodes it itself.
 - **Resuming a download.** Every answer has `Accept-Ranges: bytes`. Send `Range: bytes=<N>-` (or `bytes=<N>-<M>`,
   or `bytes=-<last N>`) for the rest: `206` with `Content-Range: bytes <first>-<last>/<size>`. A start at or past
   the end: `416` with `Content-Range: bytes */<size>`. More than one range, or a header the server does not read:
@@ -85,8 +85,8 @@ Content-Type: application/octet-stream
 body: bytes N .. N+len-1 of the talk (at most 16 kB a part; the app sends 8 kB)
 ```
 
-- `codec`: as in `talk` (below); without it, `opus`. One codec for the whole talk; it may differ from the live
-  part it replaces.
+- `codec`: as in `talk` (below); required. One codec for the whole talk; it may differ from the live part it
+  replaces.
 - The talk: `FMPTT1` (6 bytes), then each packet as a 16-bit big-endian length and its bytes. At most 64 kB
   in all (`total`). Packets are checked as live sound (see "Sound").
 - `time`: when the talk started, on the device's clock, as `2026-01-31T12:00:00Z`. Query values are URL-encoded
@@ -98,7 +98,7 @@ body: bytes N .. N+len-1 of the talk (at most 16 kB a part; the app sends 8 kB)
 - `GET /mapvoice/upload/<id>?uid=<uid>`: `200 {"have": N, "done": false|true}` to resume after a break, or `404`
   when the server has nothing of it (start from 0). A PUT never answers 404 (an unknown id starts a new upload):
   404 or 405 on a PUT means a server from before uploads.
-- Refused, drop the talk: `400` (a bad value, or the talk is not one: not `FMPTT1`, cut short, not mono Opus,
+- Refused, drop the talk: `400` (a bad value, or the talk is not one: not `FMPTT1`, cut short, not whole frames of its codec, no codec,
   shorter than 0.3 s, longer than `maxTalk`), `403` (another device's talk), `413` (too large). Try again later:
   `503` (too many uploads at once), `507` (the server's disk is full).
 - An upload not finished in 24 hours is forgotten, and so is every upload under way when the service restarts:
@@ -113,7 +113,7 @@ Open `GET /mapvoice/talk` as a WebSocket (version 13). The server sends a ping e
 does that by itself). The server closes a connection it heard nothing from in 65 seconds.
 
 Rules for frames from the app: each message in one frame (no fragments), masked as every client does. Text: at most
-1024 bytes. Binary: one Opus packet, at most 1275 bytes.
+1024 bytes. Binary: one Codec 2 packet, at most 400 bytes.
 
 ### 1. Say who you are
 
@@ -134,7 +134,7 @@ The server answers:
 
 ```json
 {"type": "welcome", "version": 1, "maxTalk": 60, "keepDays": 7, "silence": 8, "ahead": 8,
- "codec": {"name": "opus", "channels": 1, "sampleRate": 16000, "bitrate": 8000, "frameMs": 120},
+ "codecs": ["codec2-3200", "codec2-1600", "codec2-700c"],
  "people": [{"uid": "test-phone-0001", "name": "Alpha"}, {"uid": "test-phone-0002", "name": "Bravo"}]}
 ```
 
@@ -155,21 +155,21 @@ change, simply connect again.
 When the user presses the button:
 
 ```json
-{"type": "talk", "to": "*"}
+{"type": "talk", "to": "*", "codec": "codec2-3200"}
 {"type": "talk", "to": "test-phone-0002", "codec": "codec2-1600"}
 ```
 
-`codec`: what the sound of this transmission is in, one of `codecs` in `welcome`: `opus` (without it),
-`codec2-3200`, `codec2-1600` or `codec2-700c` (see "Sound"). The sender picks it, for each transmission.
+`codec`: what the sound of this transmission is in, one of `codecs` in `welcome`: `codec2-3200`,
+`codec2-1600` or `codec2-700c` (see "Sound"); required. The sender picks it, for each transmission.
 
 The answer is one of:
 
 ```json
-{"type": "granted", "id": "<32 hex>", "to": "*", "maxTalk": 60, "codec": "opus"}
+{"type": "granted", "id": "<32 hex>", "to": "*", "maxTalk": 60, "codec": "codec2-3200"}
 {"type": "denied", "to": "*", "reason": "busy", "by": {"uid": "test-phone-0002", "name": "Bravo"}, "text": "Bravo is talking."}
 ```
 
-`reason` is one of `busy` (somebody has the floor: `by`), `codec` (the server does not take that codec), `offline` (that person is not connected), `talking` (this
+`reason` is one of `busy` (somebody has the floor: `by`), `codec` (no codec, or one the server does not take), `offline` (that person is not connected), `talking` (this
 device already holds a floor: release it first), `often` (more than about one a second: wait), `bad` (the
 recipient is not a uid). `text` is plain words the app may show as they are.
 
@@ -180,7 +180,7 @@ Who has the floor:
 - A talk to one person may go on while somebody talks to everybody. A device may therefore hear two transmissions at
   once (see "Listen").
 
-After `granted`, send the sound: one binary message per Opus packet, as they come from the encoder, in real time.
+After `granted`, send the sound: one binary message per packet, as they come from the encoder, in real time.
 When the user lets go:
 
 ```json
@@ -190,14 +190,14 @@ When the user lets go:
 The server answers when the transmission has ended, for whatever reason:
 
 ```json
-{"type": "ended", "id": "<32 hex>", "ms": 4200, "reason": "released", "kept": true, "codec": "opus"}
+{"type": "ended", "id": "<32 hex>", "ms": 4200, "reason": "released", "kept": true, "codec": "codec2-3200"}
 ```
 
 `reason`: `released`; `time` (`maxTalk` seconds reached: the app should tell the user and stop sending); `silence`
 (no packet for `silence` seconds, 2 by default: a stalled network); `gone` (the person it was for left, or the connection was replaced).
 `kept`: whether it was recorded (shorter than 0.3 s, or the server's disk was full: not).
 
-Packets sent without the floor, packets that are not mono Opus, and sound sent faster than real time (more than `ahead`
+Packets sent without the floor, packets that are not whole frames of the talk's codec, and sound sent faster than real time (more than `ahead`
 seconds ahead of the clock, 2 by default) are dropped without a word.
 
 ### 3. Listen
@@ -208,7 +208,7 @@ When somebody starts talking to this device or to everybody:
 {"type": "start", "stream": 7, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*", "time": "2026-11-28T17:40:35Z", "codec": "codec2-1600"}
 ```
 
-Then binary messages: the first byte is the `stream` number (1 to 255), the rest one Opus packet. Then:
+Then binary messages: the first byte is the `stream` number (1 to 255), the rest one packet. Then:
 
 ```json
 {"type": "end", "stream": 7, "id": "<32 hex>", "ms": 4200, "reason": "released", "codec": "codec2-1600"}
@@ -223,7 +223,7 @@ is.
 When a transmission was kept, the devices it concerns (everybody, or the two people) get:
 
 ```json
-{"type": "clip", "clip": {"seq": 1764300041, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*", "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 9120, "codec": "opus"}}
+{"type": "clip", "clip": {"seq": 1764300041, "id": "<32 hex>", "from": "test-phone-0002", "name": "Bravo", "to": "*", "time": "2026-11-28T17:40:35Z", "ms": 4200, "bytes": 2107, "codec": "codec2-3200"}}
 ```
 
 the same entry `GET /clips` lists.
@@ -249,7 +249,7 @@ the same entry `GET /clips` lists.
 ## Sound
 
 Each transmission is in one codec, named in `talk` and given to listeners in `start` (also `granted`, `end`,
-`ended`, and each recording's `codec`). A server from before codecs sends none of these: then it is `opus`.
+`ended`, and each recording's `codec`).
 
 **Codec 2** (codec2.org, 8 kHz mono): each packet is a whole number of frames, at most 1 s of them, as `c2enc`
 packs them:
@@ -263,20 +263,8 @@ packs them:
 The app sends 480 ms a packet (fewer frames in the last one of a talk). Anything else is dropped. Its length is
 the frames times the frame's length. Its recordings are Codec 2's own `.c2` file, as `c2enc` writes it and `c2dec`
 reads it: `C0 DE C2`, version `01 02`, the mode, flags `00`, then the frames; `application/octet-stream`. Android has no player for it: the app
-decodes it itself. The server never converts one codec into the other.
-
-**Opus**: the server checks only the first byte of each packet (Opus's TOC, RFC 6716 section 3.1): it must be mono,
-and at most 120 ms of sound. Anything Opus allows within that is passed on. What the app should send:
-
-- Opus, mono, 16 kHz input, about 8 kbit/s, 120 ms per packet (`codec` in `welcome`: what the app sends, not
-  checked): six 20 ms frames in one packet (code 3, RFC 6716 section 3.2.5; VBR and padding are fine). That is
-  about 1 KB a second of sound, and only 8 packets a second to carry WebSocket, TCP and TLS framing, for a weak
-  mobile link. Fewer frames per packet cut delay at the cost of more framing. The server sends each packet on at
-  once (no batching, `TCP_NODELAY`). Android's `MediaCodec` has an Opus encoder from Android 10 (API 29)
-  and a decoder from Android 5; on older devices bundle libopus.
-- The recordings assume an encoder delay of 312 samples at 48 kHz (`pre_skip` in the Ogg header), which is what
-  libopus adds. Another encoder may cut a few milliseconds more or less at the start of a played recording.
-- Decode every stream at 48 kHz (Opus's own rate), or at the rate the decoder is set to.
+decodes it itself. The server never converts one codec into the other. Opus is no longer taken: recordings in Opus from before are
+deleted when the service starts.
 
 ## What the server does not do
 

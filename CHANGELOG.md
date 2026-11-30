@@ -2,6 +2,10 @@
 
 ## Since v1.0.0
 
+- **Push-to-talk is Codec 2 only.** Opus is gone: a transmission or an upload must name its codec
+  (`codec2-3200`, `codec2-1600` or `codec2-700c`); one without is refused. `/mapvoice/info` and `welcome` no longer
+  carry `codec`. Recordings in Opus are deleted when the service starts. The app needs the version without Opus.
+
 - **Live sound and positions never wait for the disk.** Push-to-talk wrote each recording, and location
   sharing each marker and message, while holding the lock that every sound packet and position needs; on a slow
   SD card a talk going on could stall. The files are now written first, and the lock is held only to change
