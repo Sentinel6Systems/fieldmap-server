@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mergeState, mergeMessages, conversations, partnerOf, ageLook, ageText, newUid, cleanText, newMessageId, statusText } from "../src/live.js";
-import { describe, sharedFC, peopleFC, kindText, itemFromFeature, featureFromItem, itemKey } from "../src/shared.js";
+import { describe, sharedFC, peopleFC, kindText, itemFromFeature, featureFromItem, itemKey, cardOf, rangeCards, fmtRange, CARD_COLOR } from "../src/shared.js";
 import { shapeRing } from "../src/shapes.js";
 import { createRouter, readLeg, routeLegs, routeStats, routesFC, durationText, legKey, nearestRoadPoints, ends, routeAsk, routingVersion } from "../src/routing.js";
 
@@ -336,4 +336,74 @@ test("each leg request carries the routing data's date, for the server's route c
   router.want([{ id: "r", points: [{ lng: 10, lat: 45 }, { lng: 10.01, lat: 45.01 }], routing: "walking", speedMph: 2 }]);
   await new Promise((r) => setTimeout(r, 0));
   assert.match(asked[0], /&v=20261128053000&format=geojson$/);
+});
+
+// A range card as the app shares it (Drawings.kt): the card's own item (number 0) and its targets.
+const CARD = "card-0000-0001";
+const cardItem = (id, lon, lat, card, kind = "range-target", name = id) => ({ type: "Feature", id, geometry: { type: "Point", coordinates: [lon, lat] },
+  properties: { name, "marker-color": "#d7263d", fieldmap: { kind, label: name, color: "#d7263d", id, shared: true }, card,
+    by: "test-phone-0001", updated: "2026-01-31T12:00:00Z" } });
+const theCard = cardItem(CARD, 10, 45, { card: CARD, number: 0, measured: null, located: true, left: 300, right: 60, facing: 0, windSpeed: 4, windFrom: 270, lastNumber: 2 }, "range-card", "Hill Post");
+const target2 = cardItem("target-0000-0002", 10.01, 45.01, { card: CARD, number: 2, measured: 1350.5 }, "range-target", "Barn");
+const target1 = cardItem("target-0000-0001", 10, 45.005, { card: CARD, number: 1, measured: 550 }, "range-target", "Gate");
+
+test("a range card's items are read, never taken into the lists", () => {
+  assert.deepEqual(cardOf(target1), { card: CARD, number: 1, measured: 550, located: false, left: null, right: null, facing: null, windSpeed: null, windFrom: null });
+  assert.equal(cardOf(theCard).left, 300);
+  assert.equal(cardOf(point("marker-0001", 10, 45)), null);
+  assert.equal(cardOf(cardItem("x-0000-0001", 1, 1, { card: "bad id!", number: 1 })), null, "a card id the app would not make");
+  assert.equal(cardOf(cardItem("x-0000-0001", 1, 1, { card: CARD, left: -90 })).left, 270);
+  for (const f of [theCard, target1, target2]) assert.equal(itemFromFeature(f), null, "the map would save it without its card");
+  assert.equal(describe(theCard).kind, "card");
+  assert.equal(describe(target1).kind, "target");
+  assert.equal(kindText(describe(theCard)), "Range Card");
+  assert.equal(kindText(describe(target1)), "Target");
+});
+
+test("range cards are grouped, their targets in number order", () => {
+  const [c] = rangeCards([target2, theCard, target1]);
+  assert.equal(c.name, "Hill Post");
+  assert.equal(c.item, CARD);
+  assert.deepEqual([c.lng, c.lat, c.left, c.right, c.windSpeed, c.windFrom], [10, 45, 300, 60, 4, 270]);
+  assert.deepEqual(c.targets.map((t) => [t.number, t.name, t.measured]), [[1, "Gate", 550], [2, "Barn", 1350.5]]);
+  // Targets heard of before their card: a card all the same, named after its id, with no position.
+  const [early] = rangeCards([target1]);
+  assert.equal(early.name, "Range Card 0001");
+  assert.equal(early.located, false);
+  assert.equal(early.lng, undefined);
+  // Not located: the card's own item stands at a target (or 0, 0), not at an observation point.
+  const [loose] = rangeCards([cardItem(CARD, 0, 0, { card: CARD, number: 0, located: false }, "range-card", "Loose"), target1]);
+  assert.equal(loose.located, false);
+  assert.equal(loose.lng, undefined);
+});
+
+test("a range card on the map: numbered targets, its observation point and its sector", () => {
+  const fc = sharedFC([theCard, target1, target2, point("marker-0001", 11, 45)]);
+  const parts = fc.features.map((f) => [f.properties.part, f.properties.label || "", f.properties.id]);
+  assert.deepEqual(parts.filter(([p]) => p === "point").map(([, l]) => l), ["marker-0001", "1 Gate", "2 Barn"]);
+  assert.deepEqual(parts.filter(([p]) => p === "card"), [["card", "Hill Post", CARD]]);
+  const edges = fc.features.filter((f) => f.properties.part === "dashed");
+  assert.equal(edges.length, 2);
+  for (const e of edges) {
+    assert.equal(e.properties.color, CARD_COLOR);
+    assert.deepEqual(e.geometry.coordinates[0], [10, 45]);
+  }
+  assert.ok(edges[0].geometry.coordinates[1][0] < 10, "the left edge (300°) goes west");
+  assert.ok(edges[1].geometry.coordinates[1][0] > 10, "the right edge (60°) goes east");
+  // Only a facing (no limits): one line along it.
+  const facing = cardItem(CARD, 10, 45, { card: CARD, number: 0, located: true, left: null, right: null, facing: 90 }, "range-card", "Hill Post");
+  const one = sharedFC([facing]).features.filter((f) => f.properties.part === "dashed");
+  assert.equal(one.length, 1);
+  assert.ok(one[0].geometry.coordinates[1][0] > 10 && Math.abs(one[0].geometry.coordinates[1][1] - 45) < 0.01, "east");
+  // No sector at all: the point only.
+  const none = cardItem(CARD, 10, 45, { card: CARD, number: 0, located: true }, "range-card", "Hill Post");
+  assert.deepEqual(sharedFC([none]).features.map((f) => f.properties.part), ["card"]);
+  // No observation point: the targets only.
+  const loose = sharedFC([target1]);
+  assert.deepEqual(loose.features.map((f) => f.properties.part), ["point"]);
+});
+
+test("a range is in meters, or yards in Imperial", () => {
+  assert.equal(fmtRange(550, "metric"), "550 m");
+  assert.equal(fmtRange(550, "imperial"), "601 yd");
 });

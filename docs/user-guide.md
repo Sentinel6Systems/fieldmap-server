@@ -445,6 +445,11 @@ own app or browser.
 4. **To share an item,** tick **Share with All Devices** in its row (on the map) or its panel (in the app). While
    location sharing is on, new items you draw in the browser are shared straight away. Unticking takes the item
    off all devices and keeps it in your browser; deleting a shared item removes it everywhere.
+5. **Range cards** shared from the app show on the map: each target as a numbered dot, and the card's observation
+   point as a white dot with its sector as two dashed lines. The Markers tab lists them under **Range Cards**, with
+   each target's measured range and its distance and bearing from the observation point. The map does not change a
+   range card; edit it in the app. A target's or a card's **Delete** button removes it from all devices, after a
+   confirmation. Range cards are not printed.
 
 In **Layers**, the **Device Locations** and **Shared Markers** switches show or hide what others share. They are
 grayed out while location sharing is disabled on the server.

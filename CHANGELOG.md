@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Shared range cards on the map.** A range card shared from the app shows on the map in the browser as range card
+  items, not plain markers: its targets as numbered dots, its observation point and sector, and in the Markers tab
+  under **Range Cards**, with measured ranges and distance and bearing from the observation point. The map does not
+  change them (a change from the map would lose what makes them a range card); deleting a target or a card asks
+  first and removes it from all devices.
+
 - **Remove NetBird Connection.** A button on the Remote Access page takes NetBird off the server: the client and its
   identity, the setup key, the management server and the network isolation settings. The server can then join
   another NetBird account as a new peer. The page names what is left to delete in the old account's dashboard.

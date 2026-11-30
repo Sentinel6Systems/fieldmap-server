@@ -203,6 +203,9 @@ details.route-options label.check { margin-top: 2px; }
 .dot { width: 32px; height: 32px; min-height: 32px; padding: 0; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--ink) 25%, transparent);
   display: flex; align-items: center; justify-content: center; color: #fff; }
 .dot.light { color: #1a1e1a; }
+.dot.target { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.target-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.range-cards h3 { margin-bottom: 2px; }
 .swatches { display: grid; grid-template-columns: repeat(12, 1fr); gap: 5px; margin-top: 4px; }
 .swatch { height: 26px; min-height: 26px; padding: 0; border: 2px solid rgba(0,0,0,.4); }
 .swatch.selected { outline: 3px solid var(--sig); outline-offset: 1px; }

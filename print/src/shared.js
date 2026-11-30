@@ -5,6 +5,7 @@
 //   LineString of two points                  an arrow, from its start to its head
 //   LineString with fieldmap.kind "route"     a route through fieldmap.waypoints (2-30 points)
 //   Polygon                                   an area (a shape of the map; not shared yet)
+//   Point with a "card" property              an item of a range card (see "range cards" below)
 // Each device draws a route's legs along roads or trails with its own routing data; the map
 // has none, so it draws them straight, dashed unless the route is a Straight Line one.
 import { inverse, destination } from "./geo.js";
@@ -14,6 +15,81 @@ const FALLBACK = "#d7263d";
 const colour = (c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null);
 const ROUTE_TYPES = { driving: "Driving", walking: "Walking", straight: "Straight Line", bicycle: "Bicycle" };
 
+/* ---------- range cards ---------- */
+// The app shares a range card as Points with a "card" beside "fieldmap" (Drawings.kt CardLink):
+// one for the card itself (number 0: its name, sector and wind, at its observation position when
+// "located"), one for each of its targets (number 1 and up, with the measured range). The map
+// shows them and can delete them, but does not change them: a range card is edited in the app.
+
+/** A shared feature's range card values, or null when it is not an item of a range card. */
+export function cardOf(f) {
+  const p = (f && f.properties) || {};
+  const c = p.card;
+  if (!c || typeof c !== "object" || typeof c.card !== "string" || !/^[A-Za-z0-9-]{8,64}$/.test(c.card)) return null;
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const bearing = (v) => (num(v) === null || v < -360 || v > 720 ? null : ((v % 360) + 360) % 360);
+  const number = Number.isInteger(c.number) && c.number > 0 && c.number < 10000 ? c.number : 0;
+  return { card: c.card, number, measured: num(c.measured) > 0 ? c.measured : null, located: c.located === true,
+    left: bearing(c.left), right: bearing(c.right), facing: bearing(c.facing),
+    windSpeed: num(c.windSpeed) !== null && c.windSpeed >= 0 ? c.windSpeed : null, windFrom: bearing(c.windFrom) };
+}
+
+/** The shared range cards: [{ id, name, located, lng, lat, left, right, facing, windSpeed, windFrom, by,
+ *  updated, targets: [{ id, number, name, color, lng, lat, measured, by, updated }] }], by name; the
+ *  targets by number. A card whose own item has not come yet is named after its id. */
+export function rangeCards(features) {
+  const cards = new Map();
+  const cardFor = (id) => {
+    if (!cards.has(id)) cards.set(id, { id, name: "", located: false, targets: [] });
+    return cards.get(id);
+  };
+  for (const f of features) {
+    const c = cardOf(f), d = c && describe(f);
+    if (!d) continue;
+    const [lng, lat] = d.points[0];
+    const p = f.properties || {};
+    const when = { by: typeof p.by === "string" ? p.by : "", updated: typeof p.updated === "string" ? p.updated : "" };
+    if (c.number === 0) {
+      Object.assign(cardFor(c.card), { name: d.label, located: c.located, left: c.left, right: c.right, facing: c.facing,
+        windSpeed: c.windSpeed, windFrom: c.windFrom, item: String(f.id), ...when }, c.located ? { lng, lat } : {});
+    } else {
+      cardFor(c.card).targets.push({ id: String(f.id), number: c.number, name: d.label, color: d.color, lng, lat, measured: c.measured, ...when });
+    }
+  }
+  const out = [...cards.values()];
+  for (const c of out) {
+    if (!c.name) c.name = "Range Card " + c.id.slice(-4);
+    c.targets.sort((a, b) => a.number - b.number || a.id.localeCompare(b.id));
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+/** A range: meters, or yards in Imperial. */
+export function fmtRange(m, system) {
+  return system === "metric" ? `${Math.round(m)} m` : `${Math.round(m / 0.9144)} yd`;
+}
+
+/** A range card on the map: its observation position and the edges of its sector (or, with no
+ *  limits, the line it faces; out past its farthest target, 1 km without one), and its targets,
+ *  numbered. part: card, dashed, point. */
+export function cardFC(card, add) {
+  for (const t of card.targets) add({ type: "Point", coordinates: [t.lng, t.lat] }, { id: t.id, color: t.color, part: "point", label: `${t.number} ${t.name}`.trim() });
+  if (!card.located) return;
+  const base = { id: card.item, color: CARD_COLOR };
+  let far = 0;
+  for (const t of card.targets) far = Math.max(far, inverse(card.lat, card.lng, t.lat, t.lng).distance);
+  const reach = far > 0 ? far * 1.15 : 1000;
+  const edges = card.left != null && card.right != null ? [card.left, card.right] : [card.facing];
+  for (const b of edges) {
+    if (b == null) continue;
+    const e = destination(card.lat, card.lng, b, reach);
+    add({ type: "LineString", coordinates: [[card.lng, card.lat], [e.lng, e.lat]] }, { ...base, part: "dashed" });
+  }
+  add({ type: "Point", coordinates: [card.lng, card.lat] }, { ...base, part: "card", label: card.name });
+}
+/** The color of a range card's observation position and sector. */
+export const CARD_COLOR = "#111111";
+
 /** What a shared feature is: { kind, label, color, points: [[lon, lat], ...], routing, speedMph }, or null. */
 export function describe(f) {
   const g = f && f.geometry, p = (f && f.properties) || {};
@@ -22,6 +98,9 @@ export function describe(f) {
   const label = String((typeof fm.label === "string" ? fm.label : p.name) || "").slice(0, 30);
   const ok = (c) => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]);
   if (!g) return null;
+  if (g.type === "Point" && ok(g.coordinates) && cardOf(f)) {
+    return { kind: cardOf(f).number ? "target" : "card", label, color, points: [g.coordinates.slice(0, 2)] };
+  }
   if (g.type === "Point" && ok(g.coordinates)) return { kind: "marker", label, color, points: [g.coordinates.slice(0, 2)] };
   if (g.type === "LineString" && Array.isArray(g.coordinates) && g.coordinates.every(ok) && g.coordinates.length >= 2) {
     if (fm.kind === "route") {
@@ -39,7 +118,7 @@ export function describe(f) {
 
 /** "Marker", "Arrow", "Route · Driving", "Area". */
 export function kindText(d) {
-  return d.kind === "route" ? `Route · ${ROUTE_TYPES[d.routing]}` : { marker: "Marker", arrow: "Arrow", area: "Area" }[d.kind];
+  return d.kind === "route" ? `Route · ${ROUTE_TYPES[d.routing]}` : { marker: "Marker", arrow: "Arrow", area: "Area", card: "Range Card", target: "Target" }[d.kind];
 }
 
 /** The shared items as features to draw. part: point, line, dashed, head, vertex, area, label. */
@@ -57,7 +136,9 @@ export function arrowHead(a, b, length) {
 export function sharedFC(features, headLength = () => 400) {
   const out = [];
   const add = (geometry, props) => out.push({ type: "Feature", geometry, properties: props });
+  const cards = [];
   for (const f of features) {
+    if (cardOf(f)) { cards.push(f); continue; }
     const d = describe(f);
     if (!d) continue;
     const base = { id: String(f.id), color: d.color };
@@ -79,6 +160,7 @@ export function sharedFC(features, headLength = () => 400) {
       add({ type: "Point", coordinates: c }, { ...base, part: "label", label: d.label });
     }
   }
+  for (const card of rangeCards(cards)) cardFC(card, add);
   return { type: "FeatureCollection", features: out };
 }
 
@@ -174,6 +256,8 @@ const r6 = (v) => Math.round(v * 1e6) / 1e6;
  *  { kind: "route", item: { id, points, routing, speedMph } },
  *  { kind: "shape", item: { id, type, center, radius } | { id, type, points } }; with group when it has one. */
 export function itemFromFeature(f) {
+  // A range card's items stay out of the lists: what the map saves of an item would leave out its "card".
+  if (cardOf(f)) return null;
   const d = describe(f);
   if (!d) return null;
   const p = f.properties || {};

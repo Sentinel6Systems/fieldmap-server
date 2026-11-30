@@ -14,7 +14,7 @@ import { SECTIONS, OWN_CONTROLS, DEFAULTS as LAYER_DEFAULTS, applyLayers, groups
 import { initTerrain, TERRAIN_SOURCES } from "./terrain/panel.js";
 import { initWmmNotice } from "./wmm.js";
 import { startLive, conversations, partnerOf, ageText, statusText, cleanText, MAX_NAME, BASE } from "./live.js";
-import { sharedFC, peopleFC, describe, kindText, personImage, PERSON_COLORS, itemFromFeature, featureFromItem, itemKey, ROUTE_TYPES_LIST, ROUTE_OPTIONS, DIFFICULTY, ALTERNATIVES, cleanOptions, SPEEDS, MAX_ROUTE_POINTS, shareableShape, chevronImage, CHEVRON, arrowHead } from "./shared.js";
+import { sharedFC, peopleFC, describe, kindText, cardOf, rangeCards, fmtRange, CARD_COLOR, personImage, PERSON_COLORS, itemFromFeature, featureFromItem, itemKey, ROUTE_TYPES_LIST, ROUTE_OPTIONS, DIFFICULTY, ALTERNATIVES, cleanOptions, SPEEDS, MAX_ROUTE_POINTS, shareableShape, chevronImage, CHEVRON, arrowHead } from "./shared.js";
 import { createRouter, routesFC, routeLegs, routeStats, durationText, ROAD_CLASSES } from "./routing.js";
 
 // The map at /map/: what the devices share (live.js, shared.js), drawing, terrain analysis, and
@@ -359,10 +359,13 @@ map.on("load", () => {
     paint: { "circle-radius": 4, "circle-color": "#fff", "circle-stroke-color": ["get", "color"], "circle-stroke-width": 2 } });
   map.addLayer({ id: "live-point", type: "circle", source: "live", filter: part("point"),
     paint: { "circle-radius": 8, "circle-color": ["get", "color"], "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
-  map.addLayer({ id: "live-label", type: "symbol", source: "live", filter: part("point", "label"),
+  // A range card's observation position: a white dot ringed in black.
+  map.addLayer({ id: "live-card", type: "circle", source: "live", filter: part("card"),
+    paint: { "circle-radius": 7, "circle-color": "#fff", "circle-stroke-color": CARD_COLOR, "circle-stroke-width": 3 } });
+  map.addLayer({ id: "live-label", type: "symbol", source: "live", filter: part("point", "card", "label"),
     layout: { "text-field": ["get", "label"], "text-font": pickFont(), "text-size": 13, "text-allow-overlap": true,
-      "text-anchor": ["match", ["get", "part"], "point", "left", "center"],
-      "text-offset": ["match", ["get", "part"], "point", ["literal", [0.9, 0]], ["literal", [0, -1]]] },
+      "text-anchor": ["match", ["get", "part"], ["point", "card"], "left", "center"],
+      "text-offset": ["match", ["get", "part"], ["point", "card"], ["literal", [0.9, 0]], ["literal", [0, -1]]] },
     paint: { "text-color": "#111", "text-halo-color": "#fff", "text-halo-width": 1.5 } });
   map.addSource("people", { type: "geojson", data: emptyFC() });
   map.addLayer({ id: "people-symbol", type: "symbol", source: "people",
@@ -1087,6 +1090,9 @@ function renderLists() {
     const items = all.filter(([, it]) => (it.group || "") === name);
     if (name || items.length) box.appendChild(groupSection(name, items));
   }
+  const cards = sharedCards();
+  cardsShown = JSON.stringify(cards);
+  if (cards.length) box.appendChild(cardsSection(cards));
   renderAddGroup();
 }
 function groupState(name) {
@@ -1589,7 +1595,7 @@ function showSheet(opening = false) {
 const people = new Map();            // uid -> name, from locations and messages
 let live = null;
 let livePopup = null;
-const SHARED_LAYERS = ["live-area", "live-halo", "live-line", "live-dashed", "live-vertex", "live-point", "live-label"];
+const SHARED_LAYERS = ["live-area", "live-halo", "live-line", "live-dashed", "live-vertex", "live-point", "live-card", "live-label"];
 const PEOPLE_LAYERS = ["people-symbol", "people-name"];
 
 // The devices' symbols, made again whenever a style change has dropped them.
@@ -1677,13 +1683,111 @@ function showShared(id) {
   const d = f && describe(f);
   if (!d) return;
   const [lon, lat] = d.points[0];
-  const lines = [`<b>${escapeHtml(d.label || "Unnamed")}</b>`, `<span>${sharedDetail(f, d)}</span>`, `<span>${toMGRS(lat, lon, 5)}</span>`];
+  const name = d.label || (d.kind === "target" ? `Target ${cardOf(f).number}` : "Unnamed");
+  const lines = [`<b>${escapeHtml(name)}</b>`, `<span>${sharedDetail(f, d)}</span>`, `<span>${toMGRS(lat, lon, 5)}</span>`];
+  if (d.kind === "card" || d.kind === "target") lines.push(...cardLines(cardOf(f), String(id)));
   if (d.kind === "route") {
     let m = 0;
     for (let i = 1; i < d.points.length; i++) m += inverse(d.points[i - 1][1], d.points[i - 1][0], d.points[i][1], d.points[i][0]).distance;
     lines.push(`<span>${d.points.length} points · ${fmtLength(m, state.units)}${d.routing !== "straight" ? " in straight legs" : ""}</span>`);
   }
   popup([lon, lat], lines.join(""));
+}
+
+/** What a range card's popup says: its sector, wind and targets; or a target's card, measured range,
+ *  and distance and bearing from the observation position. */
+function cardLines(c, id) {
+  const card = sharedCards().find((x) => x.id === c.card);
+  if (!card) return [];
+  const out = [];
+  if (!c.number) {
+    if (card.left != null && card.right != null) out.push(`<span>Sector: ${fmtBearing(card.left)} to ${fmtBearing(card.right)} T</span>`);
+    else if (card.facing != null) out.push(`<span>Facing: ${fmtBearing(card.facing)} T</span>`);
+    if (Number.isFinite(card.windSpeed) && card.windSpeed > 0) {
+      const speed = state.units === "metric" ? `${Math.round(card.windSpeed * 3.6)} km/h` : `${Math.round(card.windSpeed * 2.23694)} mph`;
+      out.push(`<span>Wind: ${speed} from ${fmtBearing(card.windFrom)} T</span>`);
+    }
+    out.push(`<span>${card.targets.length} target${card.targets.length === 1 ? "" : "s"}</span>`);
+    return out;
+  }
+  const t = card.targets.find((x) => x.id === id);
+  out.push(`<span>Target ${c.number} of ${escapeHtml(card.name)}</span>`);
+  if (c.measured) out.push(`<span>Measured Range: ${fmtRange(c.measured, state.units)}</span>`);
+  if (t && card.located) {
+    const i = inverse(card.lat, card.lng, t.lat, t.lng);
+    out.push(`<span>From Observation Point: ${fmtRange(i.distance, state.units)} · ${fmtBearing(i.initialBearing)} T</span>`);
+  }
+  return out;
+}
+
+/* ---------- shared range cards: shown and listed, not edited ---------- */
+// A range card is edited in the app. The map shows a shared one and lists it under Range Cards,
+// where its targets, or the whole card, can be deleted for all devices.
+const sharedCards = () => (sharingOn() && live.state ? rangeCards([...live.state.markers.values()].filter((f) => cardOf(f))) : []);
+let cardsShown = "";
+const closedCards = new Set();   // the cards whose targets are folded away in the list, in this page only
+/** The Range Cards section of the Markers tab: one group per card, its targets numbered. */
+function cardsSection(cards) {
+  const box = document.createElement("div");
+  box.className = "range-cards";
+  box.innerHTML = `<h3>Range Cards</h3><div class="hint">Shared from the app. Edit them in the app.</div>`;
+  for (const card of cards) {
+    const closed = closedCards.has(card.id);
+    const sec = document.createElement("div");
+    sec.className = "group";
+    const head = document.createElement("div");
+    head.className = "group-head";
+    head.innerHTML = `<button class="twisty" type="button" aria-expanded="${!closed}" title="${closed ? "Open" : "Close"} ${escapeHtml(card.name)}">${closed ? "▸" : "▾"}</button>
+      <span class="group-name">${escapeHtml(card.name)} <span class="hint">${card.targets.length}</span></span>`;
+    head.querySelector(".twisty").onclick = () => { if (closed) closedCards.delete(card.id); else closedCards.add(card.id); renderLists(); };
+    const button = (text, title, onclick, cls = "icon") => {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: cls, title, textContent: text, onclick });
+      b.ariaLabel = title;
+      head.appendChild(b);
+    };
+    if (card.located) button("◎", `Show ${card.name} on Map`, () => map.flyTo({ center: [card.lng, card.lat] }));
+    button("✕", `Delete ${card.name}`, () => {
+      if (!confirm(`Delete Shared Range Card?\n\n${card.name} and its ${card.targets.length} target${card.targets.length === 1 ? "" : "s"} are removed from all devices.`)) return;
+      deleteCardItems([...(card.item ? [card.item] : []), ...card.targets.map((t) => t.id)]);
+    }, "icon danger");
+    sec.appendChild(head);
+    if (!closed) {
+      for (const t of card.targets) {
+        const row = document.createElement("div");
+        row.className = "item";
+        const at = card.located ? inverse(card.lat, card.lng, t.lat, t.lng) : null;
+        const detail = [t.measured ? `Measured ${fmtRange(t.measured, state.units)}` : "",
+          at ? `${fmtRange(at.distance, state.units)} · ${fmtBearing(at.initialBearing)} T` : toMGRS(t.lat, t.lng, 4), sharedBy(t)].filter(Boolean).join(" · ");
+        row.innerHTML = `
+          <div class="item-row">
+            <span class="dot target${light(t.color) ? " light" : ""}" style="background:${t.color}">${t.number}</span>
+            <span class="target-name">${escapeHtml(t.name || "Target " + t.number)}</span>
+            <button class="icon" type="button" title="Show on Map">◎</button>
+            <button class="icon danger" type="button" title="Delete">✕</button>
+          </div>
+          <div class="item-detail">${escapeHtml(detail)}</div>`;
+        const [go, del] = row.querySelectorAll("button");
+        go.onclick = () => map.flyTo({ center: [t.lng, t.lat] });
+        del.onclick = () => {
+          if (!confirm(`Delete Shared Target?\n\nTarget ${t.number} is removed from ${card.name} on all devices.`)) return;
+          deleteCardItems([t.id]);
+        };
+        sec.appendChild(row);
+      }
+      if (!card.targets.length) sec.insertAdjacentHTML("beforeend", `<div class="hint group-empty">No targets.</div>`);
+    }
+    box.appendChild(sec);
+  }
+  return box;
+}
+/** Deletes items of a shared range card on the server; gone here at once. */
+async function deleteCardItems(ids) {
+  for (const id of ids) {
+    if (await shareRequest(id, null) === true && live.state) live.state.markers.delete(id);
+    holds.delete(id);
+  }
+  drawLive();
+  renderLists();
 }
 
 /* ---------- shared items: in the map's lists, kept in step with the server ---------- */
@@ -1782,9 +1886,11 @@ function syncIn(st) {
     changed = true;
   }
   if (changed) sharedChanged();
+  else if (JSON.stringify(sharedCards()) !== cardsShown) refreshLists();
 }
 /** Sharing ended (switched off on the server): the shared items are the server's, so they go. */
 function dropShared() {
+  if (cardsShown !== "[]" && cardsShown !== "") refreshLists();     // its Range Cards go too
   if (!KINDS.some((kind) => listOf(kind).some((x) => x.shared))) return;
   for (const kind of KINDS) setList(kind, ownOnly(listOf(kind)));
   sentAs.clear(); holds.clear();
