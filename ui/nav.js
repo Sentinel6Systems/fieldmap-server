@@ -1,14 +1,15 @@
 // fieldmap-server: the header every page shares. A page carries
-//   <header class="fm-bar" id="fm-bar" data-page="map|messages|guide|access|phones|builder" data-root="<its own folder>"></header>
+//   <header class="fm-bar" id="fm-bar" data-page="map|messages|guide|access|services|phones|builder" data-root="<its own folder>"></header>
 // and loads this file right after it. The header shows the name, a link to each page that
 // is there (the current one marked), and a Home button when the site sets one.
 //
 // The Map (printing is one of its tabs), Messages and the User Guide are for everyone. Messages
 // is a view of the map's own page (/map/?messages): the map switches between the two in place
 // (it sets data-page and calls window.fmNavRedraw()); from other pages it is a link. What not everyone
-// needs is under the Admin tab: the devices (setting them up, step by step), remote access and the
-// map builder now, more later. On those pages a second row under the header names them (when there
-// is more than one).
+// needs is under the Admin tab: remote access (its switch and how devices come in), the services
+// devices use (sharing and messages, push-to-talk), the devices (the app, pairing) and the map
+// builder. On those pages a second row under the header names them (when there is more than one);
+// it stays in view when the page scrolls (fieldmap.css).
 //
 // Where the other pages are is found out, not configured, on this page's own host:
 //   the map           /map/          (its config.json answers)
@@ -17,8 +18,8 @@
 //   the User Guide    /guide/        (its fieldmap.css answers)
 //   the map builder   /mapadmin/     (answers; "Unavailable" when only its place is there)
 //   the Devices page  /phones/       (the Fieldmap app; the same, and only on the box's own network,
-//                                    where the page itself answers), and Remote access beside it
-//                                    at /phones/remote.html
+//                                    where the page itself answers), with Remote Access and Services
+//                                    beside it at /phones/remote.html and /phones/services.html
 // A page that is not found gets no link. Home is homeUrl (and homeName) in the map's
 // config.json: the address of a landing page in front of these pages, if any.
 (() => {
@@ -29,9 +30,10 @@
   const onMap = here === "map" || here === "messages";
   if (here === "map" && new URLSearchParams(location.search).has("messages")) bar.dataset.page = here = "messages";
   const PAGES = [["map", "Map", "Map"], ["messages", "Messages", "Messages"], ["guide", "User Guide", "Guide"], ["admin", "Admin", "Admin"]];
-  // Under Admin, in this order. The Admin tab opens the first one that is running: Devices, where
-  // a new owner starts.
-  const ADMIN = [["phones", "Devices"], ["access", "Remote Access"], ["builder", "Map Builder"]];
+  // Under Admin, in this order: what the server does first (remote access, its services), then the
+  // devices that use it, then the maps. The Admin tab opens the first one that is running.
+  const ADMIN = [["access", "Remote Access"], ["services", "Services"], ["phones", "Devices"], ["builder", "Map Builder"]];
+  const BESIDE = { access: "remote.html", services: "services.html" };     // pages of the Devices service
   const inAdmin = ADMIN.some(([key]) => key === here);
   const CACHE = "fieldmap.nav";
 
@@ -45,7 +47,7 @@
 
   // Where each page is: its address, "off" (installed, not running) or nothing (not there).
   const place = (found, key) => (key === "messages" && onMap ? (found.messages === "off" && here !== "messages" ? "off" : own + "?messages")
-    : key === "map" && onMap ? own : key === here ? (key === "access" ? location.pathname : own) : found[key]);
+    : key === "map" && onMap ? own : key === here ? (BESIDE[key] ? location.pathname : own) : found[key]);
 
   let last = {};
   function draw(found) {
@@ -63,7 +65,7 @@
         href = inAdmin ? place(found, here) : running[0] || (ADMIN.some(([k]) => found[k] === "off") ? "off" : null);
       }
       // Messages are off with the server's sharing switch: say where it is.
-      const why = key === "messages" ? "Messages are disabled on this server. Enable Location Sharing and Messages in Admin > Devices (step 2)."
+      const why = key === "messages" ? "Messages are disabled on this server. Enable Location Sharing and Messages in Admin > Services."
         : `${long} is unavailable on this server.`;
       if (!current && href === "off") nav.append(el("span", { className: "fm-off", title: why }, ...text, el("small", { textContent: "Unavailable" })));
       else if (current || href) {
@@ -117,7 +119,7 @@
         return r && r.status === 503 ? "off" : null;
       })(),
       (async () => {
-        if (here === "phones" || here === "access") return own;
+        if (here === "phones" || BESIDE[here]) return own;
         const r = await get("/phones/info");
         let info = null;
         try { info = r && r.ok ? await r.json() : null; } catch { /* not the service */ }
@@ -139,8 +141,8 @@
     if (guide) found.guide = guide;
     if (builder) found.builder = builder;
     if (phones) found.phones = phones;
-    // Remote access is a page of the same service, beside Devices.
-    if (phones) found.access = phones === "off" ? "off" : phones + "remote.html";
+    // Remote Access and Services are pages of the same service, beside Devices.
+    if (phones) for (const [key, file] of Object.entries(BESIDE)) found[key] = phones === "off" ? "off" : phones + file;
     return found;
   }
 

@@ -198,7 +198,7 @@ def set_enabled(value):
 # (at home, or as a paired device from outside) and writes them into its radio; the radios
 # then carry positions and markers between the devices with no server at all. The key is
 # given out exactly as positions are: to the local network and to paired devices, and only
-# while Location Sharing is enabled. "New Channel Key" on the Devices page makes another one,
+# while Location Sharing is enabled. "New Channel Key" on the Services page makes another one,
 # for a radio that was lost: each device picks it up the next time it reaches the server.
 
 def new_mesh():
@@ -854,7 +854,7 @@ class Handler(BaseHTTPRequestHandler):
         return 200, {"rev": put_marker(clean_marker(marker.group(1), self.body(MARKER_BYTES)))}
 
     def admin(self, who):
-        """The Devices page: the switch, and who is sharing right now. Never from outside."""
+        """The Services page: the switch, and who is sharing right now. Never from outside."""
         if who[0] == "outside":
             raise Refused(403, "Available on the local network only.")
         if self.command == "POST":
@@ -962,7 +962,7 @@ def main():
                 count = len(json.load(f)["markers"])
         except (OSError, ValueError, KeyError, TypeError):
             count = 0
-        print("Location Sharing:           " + ("Enabled" if load_settings() else "Disabled (Admin > Devices)") + f"; shared markers: {count}")
+        print("Location Sharing:           " + ("Enabled" if load_settings() else "Disabled (Admin > Services)") + f"; shared markers: {count}")
 
 
 if __name__ == "__main__":

@@ -126,7 +126,7 @@
       <tr><td><b>Messages</b></td><td>Short messages with the devices on this server. A number shows unread
         messages.</td></tr>
       <tr><td><b>User Guide</b></td><td>This guide.</td></tr>
-      <tr><td><b>Admin</b></td><td>Pages for whoever runs the server: <b>Remote Access</b>, <b>Devices</b> and
+      <tr><td><b>Admin</b></td><td>Pages for whoever runs the server: <b>Remote Access</b>, <b>Services</b>, <b>Devices</b> and
         <b>Map Builder</b>, in a second row under the header.</td></tr>
     </table>
     <p>Some servers don't have every page. A tab marked <b>Unavailable</b> is installed but not running right now.
@@ -474,31 +474,34 @@
   <!-- ------------------------------------------------------------------ -->
   <section class="card" id="optional">
     <h2>11. Set up devices: location sharing, messages and remote access</h2>
-    <p><b>Admin</b>, <b>Devices</b> sets up devices in numbered steps, in this order:</p>
-    <ol>
-      <li><b>Android App</b>: install the app on each device (<a href="#app">section 9</a>).</li>
-      <li><b>Location Sharing and Messages</b>: lets devices and browsers see each other's locations, share
-        markers, arrows, routes and shapes, and send messages. Disabled until you enable it.</li>
-      <li><b>Remote Connectivity</b> (optional): lets paired devices use the server over the internet, with
-        pairing. Disabled until you enable it. The <b>Remote Connectivity Method</b>, <b>Port Forwarding</b> (a port
-        on your router) or <b>NetBird VPN</b>, is set on <b>Admin</b>, <b>Remote Access</b>.</li>
-      <li><b>Paired Devices</b>: the devices paired for remote use.</li>
-    </ol>
-    <p>Steps 1 and 2 are all that devices on the local network need. Below the steps, <b>Push-to-Talk</b>
-      (optional) lets devices talk to each other like radios.</p>
+    <p>Three <b>Admin</b> pages set up devices:</p>
+    <ul>
+      <li><b>Remote Access</b> (optional): the <b>Remote Connectivity</b> switch, which lets paired devices use the
+        server over the internet, and the <b>Remote Connectivity Method</b>: <b>Port Forwarding</b> (a port on your
+        router) or <b>NetBird VPN</b>. Disabled until you enable it.</li>
+      <li><b>Services</b>: <b>Location Sharing and Messages</b> lets devices and browsers see each other's
+        locations, share markers, arrows, routes and shapes, and send messages. <b>Push-to-Talk</b> lets devices
+        talk to each other like radios. Each is disabled until you enable it.</li>
+      <li><b>Devices</b>, in numbered steps: <b>Android App</b> (install the app on each device,
+        <a href="#app">section 9</a>), <b>Device Pairing</b> (optional, for remote use) and <b>Paired
+        Devices</b>.</li>
+    </ul>
+    <p>Devices on the local network need only the app and, for sharing and messages, the switch on
+      <b>Services</b>.</p>
 
     <h3 id="admin-share">Enable location sharing and messages</h3>
-    <p>Press <b>Admin</b>, <b>Devices</b>, then <b>Enable</b> under <b>Location Sharing and Messages</b> (step 2).
+    <p>Press <b>Admin</b>, <b>Services</b>, then <b>Enable</b> under <b>Location Sharing and Messages</b>.
       Messages work at once; nobody has to share their own location to send them. <b>Active Devices</b>
       lists who is sharing. <b>Disable</b> stops it for everyone.</p>
     <p>Under it, <b>Mesh Radio Channel</b> is the private channel that devices with Meshtastic radios use when they
-      can't reach the server. If a radio is lost, press <b>New Channel Key</b>. Each device then has to connect to the
+      can't reach the server. Each device gets it by itself when the app connects to the server on the local network;
+      pairing is not needed. If a radio is lost, press <b>New Channel Key</b>. Each device then has to connect to the
       server once to get the new key before it can share over the mesh again.</p>
     <div class="caution"><b>Caution</b>There is no sign-in. Don't enable location sharing on a network that strangers
       can join: everyone on the local network can see the shared locations.</div>
 
     <h3 id="admin-voice">Enable push-to-talk</h3>
-    <p>Press <b>Admin</b>, <b>Devices</b>, then <b>Enable</b> under <b>Push-to-Talk</b> (below the numbered steps).
+    <p>Press <b>Admin</b>, <b>Services</b>, then <b>Enable</b> under <b>Push-to-Talk</b>.
       Devices with the Fieldmap app then hold a button and speak, to everybody on the server or to one person; one
       person talks at a time. It works on the local network, and for paired devices through remote access too.
       <b>Connected Devices</b> lists who is connected, and who is talking. <b>Disable</b> stops it for everyone.</p>
@@ -510,18 +513,17 @@
 
     <h3 id="remote">Enable remote access</h3>
     <ol>
-      <li>Press <b>Admin</b>, <b>Devices</b>.</li>
-      <li>Under <b>Remote Connectivity</b> (step 3), press <b>Enable</b>. This also starts pairing mode for 10
+      <li>Press <b>Admin</b>, <b>Remote Access</b>.</li>
+      <li>Under <b>Remote Connectivity</b>, press <b>Enable</b>. This also starts pairing mode for 10
         minutes.</li>
-      <li>Press <b>Admin</b>, <b>Remote Access</b>. Under <b>Remote Connectivity Method</b>, keep <b>Port
-        Forwarding</b>.</li>
+      <li>Under <b>Remote Connectivity Method</b>, keep <b>Port Forwarding</b>.</li>
       <li>Read <b>Connectivity Status</b>. It says whether devices can reach the server from the internet.
         <b>Retry Port Mapping</b> asks the router again.</li>
     </ol>
     <p>If the router doesn't open the port by itself, tick <b>Manual Port Forwarding</b> and add the rule the page
       shows in your router's settings. Enter the <b>Public IP Address</b>, or press <b>Detect</b>, then
       <b>Save</b>. <b>Generate New Port</b> picks a different port.</p>
-    <p>To switch it off, press <b>Disable</b> in step 3 of the Devices page. The router's port is closed and paired
+    <p>To switch it off, press <b>Disable</b> on the Remote Access page. The router's port is closed and paired
       devices stay on the list. <b>Auto-disable after 90 days without a remote connection</b>, on the Remote Access
       page, does this by itself.</p>
     <div class="caution"><b>Caution</b>Disable remote access when nobody needs it. Then nothing outside the local
@@ -592,8 +594,9 @@
 
     <h3 id="pair">Pair a device</h3>
     <ol>
-      <li>On <b>Admin</b>, <b>Devices</b>, under <b>Remote Connectivity</b> (step 3), press <b>Enable</b>, which
-        starts pairing. If it is already enabled, press <b>Start Pairing</b> under <b>Device Pairing</b>.</li>
+      <li>On <b>Admin</b>, <b>Remote Access</b>, press <b>Enable</b> under <b>Remote Connectivity</b>, which
+        starts pairing. If it is already enabled, press <b>Start Pairing</b> under <b>Device Pairing</b> on
+        <b>Admin</b>, <b>Devices</b>.</li>
       <li>Connect the device to the local network and open the Fieldmap app.</li>
       <li>Within 10 minutes, in the app, press <b>Menu</b>, <b>Server</b>, <b>Pair Device</b>.</li>
     </ol>
@@ -629,13 +632,13 @@
     </ol>
     <p>Each message shows <b>Waiting</b>, <b>Sent (Server)</b> or <b>Delivered</b>. The server keeps a message until
       it is delivered, and a group message for a week. Messages need <b>Location Sharing and Messages</b> enabled on
-      the server (<b>Admin</b>, <b>Devices</b>, step 2).</p>
+      the server (<b>Admin</b>, <b>Services</b>).</p>
 
     <h3>If remote access or location sharing doesn't work</h3>
     <table>
       <tr><th>Problem</th><th>What to do</th></tr>
-      <tr><td>The app can't pair.</td><td>Enable Remote Connectivity (<b>Admin</b>, <b>Devices</b>, step 3), press
-        <b>Start Pairing</b>, and pair within 10 minutes.</td></tr>
+      <tr><td>The app can't pair.</td><td>Enable Remote Connectivity (<b>Admin</b>, <b>Remote Access</b>), press
+        <b>Start Pairing</b> on <b>Admin</b>, <b>Devices</b>, and pair within 10 minutes.</td></tr>
       <tr><td>A paired device can't connect from the internet.</td><td>Check that Remote Connectivity is enabled and
         read <b>Connectivity Status</b>. Bring the device to the local network once: it then learns the server's
         current address and connectivity method.</td></tr>
@@ -676,7 +679,7 @@
       <tr><td>The map is empty or gray.</td><td>Move to a region the server has. If the page says <b>No Maps
         Installed</b>, build maps with the Map Builder.</td></tr>
       <tr><td><b>Messages</b> shows <b>Unavailable</b>.</td><td>Enable <b>Location Sharing and Messages</b>
-        (<b>Admin</b>, <b>Devices</b>, step 2).</td></tr>
+        (<b>Admin</b>, <b>Services</b>).</td></tr>
       <tr><td>A tab shows <b>Unavailable</b>.</td><td>That part of the server isn't running. Restart the server. If
         that doesn't help, tell whoever set it up.</td></tr>
       <tr><td><b>Devices</b> or <b>Remote Access</b> won't open.</td><td>These pages only open on the local

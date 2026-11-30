@@ -13,7 +13,7 @@ voice. It is version 1. The server is the reference: where this text and the ser
 - One person talks at a time: on `"*"`, and to each person. Whoever asks while the floor is taken is told who has it.
 - Every transmission of 0.3 s or more is kept on the server for 7 days as an Ogg Opus file. The app lists and
   plays them over plain HTTP.
-- Off by default. The owner switches it on under **Admin > Devices > Push-to-Talk**. `GET /mapvoice/info` tells the
+- Off by default. The owner switches it on under **Admin > Services > Push-to-Talk**. `GET /mapvoice/info` tells the
   app whether it is on.
 
 ## Where

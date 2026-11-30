@@ -61,8 +61,10 @@ body.fm-plate {
 .fm-nav span.fm-off { opacity: .6; cursor: default; }
 .fm-nav span.fm-off small { font-size: 10.5px; letter-spacing: .06em; border: 1px solid var(--line); padding: 0 5px; }
 .fm-short { display: none; }
-/* The second row on the Admin pages (Remote access, Devices, Map builder). */
+/* The second row on the Admin pages (Remote Access, Services, Devices, Map Builder): it stays
+   under the header when the page scrolls. */
 .fm-sub {
+  position: sticky; top: var(--bar-h); z-index: 19;
   display: flex; gap: 2px; height: 40px; padding: 0 16px; overflow-x: auto;
   background: var(--panel); border-bottom: 1px solid var(--line);
 }

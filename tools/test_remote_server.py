@@ -248,7 +248,7 @@ class RemoteServerTest(unittest.TestCase):
     def test_the_phones_page_and_its_header_are_served_on_the_local_network_only(self):
         page = self.get("/")
         self.assertEqual(200, page.status, page.out)
-        for path in ("/fieldmap.css", "/nav.js", "/index.html", "/remote.html"):
+        for path in ("/fieldmap.css", "/nav.js", "/index.html", "/remote.html", "/services.html"):
             self.assertEqual(200, self.get(path).status, path)
         self.assertEqual(self.get("/").written.getvalue(), self.get("/remote.html").written.getvalue(),
                          "Devices and Admin's Remote access page are one file")

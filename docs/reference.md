@@ -38,6 +38,7 @@ machine come first when they need it (the build containers get a CPU weight of 1
 | Print Map | Print Map | `/mapprinter/` | `print/` |
 | User Guide | User Guide | `/guide/` | `guide/index.html` |
 | Admin | Remote Access | `/phones/remote.html` | `phones/`, served by `tools/remote-server.py` |
+| Admin | Services | `/phones/services.html` | the same |
 | Admin | Devices | `/phones/` | the same |
 | Admin | Map Builder | `/mapadmin/` | `admin/`, served by `tools/admin-server.py` |
 | | Tile server | `:8080` | TileServer GL |

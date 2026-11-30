@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Admin pages reordered; the row of Admin pages stays in view.** The second row of the header (the Admin pages)
+  no longer scrolls away. Its pages are now **Remote Access** (with the Remote Connectivity switch, which moved
+  here from Devices), **Services** (new: Location Sharing and Messages, the mesh radio channel, Push-to-Talk),
+  **Devices** (the app, pairing, paired devices) and **Map Builder**. The mesh radio channel's text now says that
+  devices get it on the local network, with no pairing.
+
 - **Map Builder: a real map when zoomed in.** Zoomed in, the region map now shows roads, towns and terrain behind
   the regions, so that a place (the center of the very high resolution area) is easy to find: the server's own map
   where it has one, OpenStreetMap's tiles from the Internet elsewhere. Offline with no map of the place, the map

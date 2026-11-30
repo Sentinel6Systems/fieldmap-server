@@ -1,17 +1,19 @@
 <!doctype html>
 <html lang="en">
-<!-- Two pages in one file, served by tools/remote-server.py on the box's own network only:
-     /phones/             Admin, Devices: setting up devices, as numbered steps in the order a new
-                          owner takes them: 1. get the app; 2. location sharing and messages (another
-                          service, tools/share-server.py, asked beside this page at /mapshare/admin);
-                          3. remote connectivity, its switch and pairing (optional: only for use away
-                          from the box's network); 4. the paired devices; and, not a numbered step,
-                          push-to-talk (another service, tools/voice-server.py, at /mapvoice/admin);
-     /phones/remote.html  Admin, Remote access: how devices come in from outside, once remote
-                          connectivity is switched on: the way in (the port on the router, or NetBird
-                          for a box whose router cannot open a port: one at a time), whether devices
-                          can reach the box, port forwarding, and NetBird's setup key.
-     Each section says which of the two it belongs to (data-for). The look and the header are
+<!-- Three pages in one file, served by tools/remote-server.py on the box's own network only,
+     in the order of Admin's second row (ui/nav.js):
+     /phones/remote.html    Admin, Remote Access: whether devices can use the server from the internet
+                            (the switch), and how they come in: the way in (the port on the router, or
+                            NetBird for a box whose router cannot open a port: one at a time), whether
+                            devices can reach the box, port forwarding, and NetBird's setup key;
+     /phones/services.html  Admin, Services: what the devices do through the server, each with its
+                            switch: location sharing and messages (another service,
+                            tools/share-server.py, asked beside this page at /mapshare/admin) and
+                            push-to-talk (tools/voice-server.py, at /mapvoice/admin);
+     /phones/               Admin, Devices: the devices themselves, as numbered steps: 1. get the app;
+                            2. pair a device for use away from the box's network (optional; needs
+                            Remote Access on); 3. the paired devices.
+     Each section says which page it belongs to (data-for). The look and the header are
      ui/fieldmap.css and ui/nav.js, which the service serves beside this page. -->
 <head>
 <meta charset="utf-8">
@@ -30,7 +32,8 @@
   main { padding-bottom: 60px; }
   .card { background: var(--panel); border: 1px solid var(--line); padding: 18px 20px; margin-top: 16px; }
   .card[aria-disabled=true] { opacity: .5; }
-  body[data-mode=devices] [data-for=access], body[data-mode=access] [data-for=devices] { display: none; }
+  body[data-mode=devices] [data-for]:not([data-for=devices]), body[data-mode=access] [data-for]:not([data-for=access]),
+  body[data-mode=services] [data-for]:not([data-for=services]) { display: none; }
   .switch { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
   .switch h2 { margin: 0; flex: 1; min-width: 12em; }
   .switch button { min-width: 7em; min-height: 44px; font-size: 16px; }
@@ -85,24 +88,29 @@
 
 <header class="fm-bar" id="fm-bar" data-page="phones"></header>
 <script>
-  // Which of the two pages this is (see the top of this file).
-  document.body.dataset.mode = location.pathname.endsWith("/remote.html") ? "access" : "devices";
-  if (document.body.dataset.mode === "access") {
-    document.getElementById("fm-bar").dataset.page = "access";
-    document.title = "Remote Access";
+  // Which of the three pages this is (see the top of this file).
+  document.body.dataset.mode = location.pathname.endsWith("/remote.html") ? "access"
+    : location.pathname.endsWith("/services.html") ? "services" : "devices";
+  if (document.body.dataset.mode !== "devices") {
+    document.getElementById("fm-bar").dataset.page = document.body.dataset.mode;
+    document.title = document.body.dataset.mode === "access" ? "Remote Access" : "Services";
   }
 </script>
 <script src="nav.js"></script>
 
 <header class="top" data-for="devices">
   <h1>Devices</h1>
-  <p class="lead">Set up devices in this order. Steps 1 and 2 are all that devices on this server's local network
-    need. Step 3 is only for using the server away from it.</p>
+  <p class="lead">Install the app on each device. Pairing is only for devices that use the server away from its
+    local network.</p>
 </header>
 <header class="top" data-for="access">
   <h1>Remote Access</h1>
-  <p class="lead">How paired devices reach the server from the internet. Devices that are not paired cannot
-    connect.</p>
+  <p class="lead">Whether paired devices can use the server from the internet, and how they reach it. Devices
+    that are not paired cannot connect.</p>
+</header>
+<header class="top" data-for="services">
+  <h1>Services</h1>
+  <p class="lead">What devices do through the server, on the local network and, when paired, from the internet.</p>
 </header>
 
 <main>
@@ -117,9 +125,11 @@
   <section class="card" data-for="access">
     <div class="switch">
       <h2>Remote Connectivity</h2>
-      <span class="state" id="access-state"></span>
+      <span class="state" id="state"></span>
+      <button id="toggle" type="button"></button>
     </div>
-    <p class="quiet" id="access-text"></p>
+    <p class="quiet" id="switch-text"></p>
+    <p class="quiet" id="pair-next" hidden>Next: pair each device on the <a href="./">Devices</a> page.</p>
     <label class="check"><input type="checkbox" id="auto-off"> <span id="auto-off-text"></span></label>
   </section>
 
@@ -230,7 +240,7 @@
       <span class="mono">./scripts/app.sh add &lt;file.apk&gt;</span>.</p>
   </section>
 
-  <section class="card step" id="share-card" data-for="devices" hidden>
+  <section class="card" id="share-card" data-for="services" hidden>
     <div class="switch">
       <h2>Location Sharing and Messages</h2>
       <span class="state" id="share-state"></span>
@@ -250,16 +260,11 @@
   </section>
 
   <section class="card step" id="remote-card" data-for="devices">
-    <div class="switch">
-      <h2>Remote Connectivity <span class="opt">Optional</span></h2>
-      <span class="state" id="state"></span>
-      <button id="toggle" type="button"></button>
-    </div>
-    <p class="quiet" id="switch-text"></p>
+    <h2>Device Pairing <span class="opt">Optional</span></h2>
+    <p>A paired device can use the server from the internet. Devices on the local network do not need it.</p>
+    <p class="reach" id="pair-off" hidden>Remote Connectivity is disabled. Enable it on the <a href="remote.html">Remote Access</a>
+      page, then pair devices here.</p>
     <p class="reach" id="remote-reach" hidden></p>
-    <p class="quiet">Connection method, port forwarding and NetBird VPN: <a href="remote.html">Remote Access</a>.</p>
-    <h3>Device Pairing</h3>
-    <p class="quiet" id="pair-off" hidden>Pairing needs Remote Connectivity: enable it above.</p>
     <ol>
       <li>Click <b>Start Pairing</b>. Pairing stays open for 10 minutes.
         <div class="row">
@@ -277,7 +282,7 @@
     <div id="phones"></div>
   </section>
 
-  <section class="card" id="voice-card" data-for="devices" hidden>
+  <section class="card" id="voice-card" data-for="services" hidden>
     <div class="switch">
       <h2>Push-to-Talk <span class="opt">Optional</span></h2>
       <span class="state" id="voice-state"></span>
@@ -293,6 +298,8 @@
     <p class="quiet" id="voice-clips"></p>
     <div class="row"><button id="voice-delete" type="button" class="danger">Delete All Recordings</button></div>
   </section>
+
+  <p class="quiet" id="no-services" data-for="services" hidden>No services are installed on this server.</p>
 </main>
 
 <script>
@@ -318,6 +325,7 @@
   let lastWay = "direct", lastKeySet = false;
   let wantNetbird = false;       // NetBird chosen on the page, but no setup key yet: the form shows
   let changeKey = false;         // "Change Setup Key" pressed
+  const noServices = { share: false, voice: false };   // true once a service of the Services page did not answer
 
   function error(e) {
     $("error").hidden = !e;
@@ -359,16 +367,9 @@
     $("toggle").textContent = on ? "Disable" : "Enable";
     $("toggle").className = on ? "danger" : "primary";
     $("switch-text").textContent = on
-      ? "Enabled. Paired devices can use the server from the internet: maps, location sharing and messages."
-      : "Disabled. Devices can use the server on its local network only. Enable it to use the server from anywhere; this also starts pairing for 10 minutes.";
-    // The Remote Access page has no switch of its own: it says where it is.
-    $("access-state").textContent = $("state").textContent;
-    $("access-state").className = $("state").className;
-    // Written only when it changes: a link made again every second can swallow a click.
-    const where = on
-      ? "Enabled. To disable it, or to pair a device, open <a href=\"./\">Devices</a> (step 3)."
-      : "Disabled. The settings below take effect after you enable it on the <a href=\"./\">Devices</a> page (step 3).";
-    if ($("access-text").dataset.on !== String(on)) { $("access-text").innerHTML = where; $("access-text").dataset.on = String(on); }
+      ? "Enabled. Paired devices can use the server from the internet: maps, location sharing, messages and push-to-talk."
+      : "Disabled. Devices can use the server on its local network only. The settings below take effect when you enable it; enabling also starts pairing for 10 minutes.";
+    $("pair-next").hidden = !on;
     for (const id of ["outside-card", "forward-card", "way-card", "netbird-card"]) $(id).setAttribute("aria-disabled", String(!on));
     $("pair-off").hidden = on;
     const fw = info.forwarding;
@@ -402,7 +403,7 @@
       (info.autoOff.at ? ` (next: ${new Date(info.autoOff.at * 1000).toLocaleDateString([], { dateStyle: "medium" })})` : "");
     $("reach").textContent = local(viaNetbird ? nb : info.reach);
     $("reach").className = "reach " + (viaNetbird ? nb.status : info.reach.status);
-    // The same status on the Devices page, under the switch.
+    // The same status on the Devices page, with pairing.
     $("remote-reach").hidden = !on;
     $("remote-reach").textContent = $("reach").textContent;
     $("remote-reach").className = $("reach").className;
@@ -459,8 +460,7 @@
       };
       return row;
     }) : [Object.assign(document.createElement("p"), { className: "quiet", textContent: "No paired devices." })]));
-    showSharing();
-    showVoice();
+    if (document.body.dataset.mode === "services") { showSharing(); showVoice(); }
   }
 
   // Sharing between the devices: its own switch, and who is sharing right now (names, no places).
@@ -470,6 +470,8 @@
     try { share = await call(SHARE); } catch { share = null; }
     if (busy) return;
     $("share-card").hidden = !share || share.service !== "fieldmap-share";
+    noServices.share = $("share-card").hidden;
+    $("no-services").hidden = !(noServices.share && noServices.voice);
     if ($("share-card").hidden) return;
     if (share.pin) $("code-card").hidden = false;
     const on = share.enabled;
@@ -491,7 +493,8 @@
     }) : [Object.assign(document.createElement("p"), { className: "quiet", textContent: "No active devices." })]));
     $("share-markers").textContent = `Shared markers: ${share.markers}`;
     $("mesh-text").textContent = "Devices use this private channel to share over Meshtastic radios when they cannot reach the server. " +
-      `They pick it up when they connect to the server. Key created: ${when(share.mesh && share.mesh.made)}`;
+      "Each device gets it by itself when the app connects to the server, on the local network too: no pairing needed. " +
+      `Key created: ${when(share.mesh && share.mesh.made)}`;
   }
 
   // Push-to-talk: its own switch, who is connected (names, no places), and the recordings.
@@ -502,6 +505,8 @@
     try { voice = await call(VOICE); } catch { voice = null; }
     if (busy) return;
     $("voice-card").hidden = !voice || voice.service !== "fieldmap-voice";
+    noServices.voice = $("voice-card").hidden;
+    $("no-services").hidden = !(noServices.share && noServices.voice);
     if ($("voice-card").hidden) return;
     if (voice.pin) $("code-card").hidden = false;
     const on = voice.enabled;

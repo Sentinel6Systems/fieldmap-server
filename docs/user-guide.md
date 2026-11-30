@@ -51,7 +51,7 @@ Every page has the same header:
 | **Map** | The map: view, draw, plan routes, share, print. |
 | **Messages** | Short messages with the devices on this server. Shows the number of unread messages. |
 | **User Guide** | This guide, on the server. |
-| **Admin** | Pages for whoever runs the server: **Remote Access**, **Devices** and **Map Builder**. |
+| **Admin** | Pages for whoever runs the server: **Remote Access**, **Services**, **Devices** and **Map Builder**. The row with these stays in view when the page scrolls. |
 
 A tab marked **Unavailable** means that page is installed but its service is stopped (see
 [Troubleshooting](#troubleshooting)). If the owner set an **Access Code** (`ADMIN_PIN` and `REMOTE_PIN`, see the
@@ -391,14 +391,16 @@ Profile Page** to add the point-to-point profile as an extra page.
 The [Fieldmap Android app](https://github.com/Sentinel6Systems/fieldmap-android) shows the server's maps and keeps
 offline areas on the device for use with no network. Its own user guide covers the app in detail.
 
-**Admin** › **Devices** sets up devices in numbered steps, in this order:
+Three **Admin** pages set up devices:
 
-1. **Android App:** install the app on each device.
-2. **Location Sharing and Messages:** enable it for locations, shared markers and [messages](#messages).
-3. **Remote Connectivity** (optional): only for using the server away from its local network. Pairing is here too.
-4. **Paired Devices:** the devices paired for remote use.
+- **Remote Access** (optional): the **Remote Connectivity** switch and how devices reach the server from the
+  internet. Only for using the server away from its local network.
+- **Services:** the switches for **Location Sharing and Messages** and **Push-to-Talk**.
+- **Devices:** in numbered steps, **Android App** (install the app on each device), **Device Pairing** (optional,
+  for remote use) and **Paired Devices**.
 
-Steps 1 and 2 are all that devices on the local network need.
+Devices on the local network need only the app and, for sharing and [messages](#messages), the switch on
+**Services**.
 
 ### Get the app from the server
 
@@ -420,12 +422,13 @@ Open the app, go to **Menu** › **Server**, and press **Find Server**, or type 
 
 Pairing is only needed for [remote access](#remote-access). Pair each device once, on the local network:
 
-1. On the **Devices** page, under **Remote Connectivity** (step 3), press **Enable**. This also starts pairing mode
-   for 10 minutes. If it is already enabled, press **Start Pairing** under **Device Pairing**.
+1. On **Admin** › **Remote Access**, press **Enable** under **Remote Connectivity**. This also starts pairing mode
+   for 10 minutes. If it is already enabled, open **Admin** › **Devices** and press **Start Pairing** under
+   **Device Pairing**.
 2. Connect the device to the local network and open the Fieldmap app.
 3. Within 10 minutes, in the app, go to **Menu** › **Server** and press **Pair Device**.
 
-The device then shows under **Paired Devices**. Press **Remove** beside a device to lock it out at once, for
+The device then shows under **Paired Devices** on the Devices page. Press **Remove** beside a device to lock it out at once, for
 example if it is lost.
 
 ## Location sharing
@@ -434,7 +437,7 @@ Devices and browsers on the server can see each other's locations on the map and
 shapes. Location sharing is disabled until the server owner enables it, and then each person takes part from their
 own app or browser.
 
-1. **On the server:** **Admin** › **Devices**, then **Enable** under **Location Sharing and Messages** (step 2).
+1. **On the server:** **Admin** › **Services**, then **Enable** under **Location Sharing and Messages**.
    **Active Devices** lists who is sharing now.
 2. **In the app:** **Menu** › **Location Sharing**, enter a **Display Name**, and press **Start Sharing**.
 3. **In a browser:** open **Messages**, enter a **Display Name**, then press **Set My Location** in the map's
@@ -452,7 +455,8 @@ sending. Shared items stay on the server until someone deletes them.
 
 **Mesh radio channel.** Devices with a Meshtastic radio can keep sharing locations, markers and messages over the
 radio when they can't reach the server. The server gives them a private channel: under **Location Sharing and
-Messages** on the Devices page, **Mesh Radio Channel** shows when its key was created. Devices pick it up when they connect to the
+Messages** on the Services page, **Mesh Radio Channel** shows when its key was created. Devices pick it up by themselves when the app connects to the
+server on the local network (pairing is not needed; paired devices also get it from outside). They connect to the
 server. If a radio is lost, press **New Channel Key**; each device then has to connect to the server once to get
 the new key before it can share over the mesh again.
 
@@ -462,7 +466,7 @@ the new key before it can share over the mesh again.
 ## Messages
 
 Short text messages between the devices and browsers on this server. They need **Location Sharing and Messages**
-enabled on the server (Admin › Devices, step 2). Nobody has to share their own location to send messages.
+enabled on the server (Admin › Services). Nobody has to share their own location to send messages.
 
 1. Open **Messages** in the header. Enter a **Display Name** the first time.
 2. Choose the conversation: **Group (Private)** goes to everybody on this server; or pick one active device for a
@@ -479,7 +483,7 @@ Devices with the Fieldmap app talk to each other like radios: hold the button an
 or to one person. One person talks at a time; the others hear it at once. It works on the local network, and for
 paired devices through remote access too. Push-to-talk is disabled until the server owner enables it.
 
-1. **On the server:** **Admin** › **Devices**, then **Enable** under **Push-to-Talk** (below the numbered steps).
+1. **On the server:** **Admin** › **Services**, then **Enable** under **Push-to-Talk**.
    **Connected Devices** lists who is connected, and who is talking.
 2. **In the app:** use push-to-talk once the app supports it.
 
@@ -503,12 +507,12 @@ a time:
 
 ### Enable remote connectivity
 
-1. On the local network, open **Admin** › **Devices**.
-2. Under **Remote Connectivity** (step 3), press **Enable**. This also starts pairing mode for 10 minutes.
-3. Open **Admin** › **Remote Access**. Under **Remote Connectivity Method**, keep **Port Forwarding**.
+1. On the local network, open **Admin** › **Remote Access**.
+2. Under **Remote Connectivity**, press **Enable**. This also starts pairing mode for 10 minutes.
+3. Under **Remote Connectivity Method**, keep **Port Forwarding**.
 4. Read **Connectivity Status** (the Devices page shows it too): it says whether devices can reach the server from the internet, and if not, why.
    **Retry Port Mapping** asks the router again.
-5. [Pair](#pair-a-device) each device.
+5. On **Admin** › **Devices**, [pair](#pair-a-device) each device.
 
 Away from the local network the app connects by itself and still shows **Connected**.
 
@@ -519,7 +523,7 @@ the server a different port.
 
 **Auto-disable after 90 days without a remote connection** (on by default) switches remote connectivity off by
 itself if no device has connected from the internet for 90 days; it is on the Remote Access page. To switch remote
-connectivity off yourself, press **Disable** in step 3 of the Devices page: the router's port is closed, and paired devices stay on the list for next time.
+connectivity off yourself, press **Disable** on the Remote Access page: the router's port is closed, and paired devices stay on the list for next time.
 
 ### Use NetBird VPN
 
@@ -643,15 +647,15 @@ Also keep `.env`, and keep the server's address and any Access Code on paper.
 | The server's pages don't open. | Check the device is on the local network, the address is right, and the server is on. After a restart, wait a few minutes. |
 | The map is empty or gray. | Move to a region the server has. A new server has no maps: build some first. |
 | A tab shows **Unavailable**. | That service is stopped. Restart the server. If it stays, check `systemctl status fieldmap-admin` (Map Builder) or `fieldmap-remote` (Remote Access, Devices). |
-| **Messages** shows **Unavailable**, or the app can't send messages. | Enable **Location Sharing and Messages** (Admin › Devices, step 2). |
-| **Remote Access** or **Devices** won't open. | These pages only open from the local network. |
+| **Messages** shows **Unavailable**, or the app can't send messages. | Enable **Location Sharing and Messages** (Admin › Services). |
+| **Remote Access**, **Services** or **Devices** won't open. | These pages only open from the local network. |
 | **Print** does nothing. | The browser blocked the print window. Use **Download PDF** and print the file. |
 | An atlas stops or the browser closes. | Use a laptop or desktop, a smaller atlas, or **Standard** quality. |
 | My drawings on the map are gone. | Items you didn't share are kept only in the browser that made them. Use the same browser, or import your exported file. |
 | A route has dashed straight legs. | No way was found for those legs. Check the server has **Routing Data** for the area, and add points closer together (see [Routes](#routes)). |
 | **Messages** says the server has no messages, or sharing is disabled. | Run the installer again after an update, and enable Location Sharing on the Devices page. |
 | A build stops with a disk space message. | Free some space, or select fewer regions or layers. Starting the same build again resumes it. |
-| The app can't pair. | Enable Remote Connectivity (Admin › Devices, step 3), press **Start Pairing**, then pair within 10 minutes. |
+| The app can't pair. | Enable Remote Connectivity (Admin › Remote Access), press **Start Pairing** on Admin › Devices, then pair within 10 minutes. |
 | A paired device can't connect from the internet. | Check Remote Connectivity is enabled and read **Connectivity Status**. Bring the device to the local network once so it learns the server's current address and connectivity method. |
 | **Connectivity Status** says the router did not open a port. | Turn on UPnP or NAT-PMP in the router, or use **Manual Port Forwarding**. With two routers in a row, forward on both or put the first in bridge mode. |
 | **Connectivity Status** mentions a shared address (Starlink, mobile internet). | The router can't be reached from the internet. Use NetBird VPN. |

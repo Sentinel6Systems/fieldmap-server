@@ -1133,7 +1133,7 @@ def main():
                 count = len(json.load(f)["list"])
         except (OSError, ValueError, KeyError, TypeError):
             count = 0
-        print("Push-to-Talk:               " + ("Enabled" if load_settings() else "Disabled (Admin > Devices)") + f"; recordings: {count}")
+        print("Push-to-Talk:               " + ("Enabled" if load_settings() else "Disabled (Admin > Services)") + f"; recordings: {count}")
 
 
 if __name__ == "__main__":

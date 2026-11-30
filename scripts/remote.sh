@@ -13,7 +13,7 @@
 #   ./scripts/remote.sh netbird-forget take NetBird off the box: its setup key and its place in the NetBird network
 #   ./scripts/remote.sh off            remove it: the gateway, the services, the Devices page (the box's
 #                                      firewall stays, closed to everything from outside)
-#                                      (to switch remote access off and on: Admin, Remote access; sharing: Admin, Devices)
+#                                      (to switch remote access off and on: Admin, Remote Access; sharing: Admin, Services)
 #
 # Where install-nginx.sh installed it (beside the machine's own nginx), run it with sudo, like
 # install-nginx.sh.
@@ -343,13 +343,13 @@ for _ in range(200):
     echo
     if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("enabled") is True else 1)' \
         "$DATA/remote/settings.json" 2>/dev/null; then
-        echo "Remote connectivity is enabled. To pair another device or to disable it, open Admin > Devices"
-        echo "on the local network (step 3)."
+        echo "Remote connectivity is enabled. To pair a device, open Admin > Devices on the local network;"
+        echo "to disable it, Admin > Remote Access."
     else
-        echo "Remote connectivity is disabled. To enable it, open Admin > Devices on the local network and"
-        echo "click Enable in step 3. Pairing mode then starts for 10 minutes: in the Fieldmap app, tap Menu > Server > Pair Device."
+        echo "Remote connectivity is disabled. To enable it, open Admin > Remote Access on the local network and"
+        echo "click Enable. Pairing mode then starts for 10 minutes: in the Fieldmap app, tap Menu > Server > Pair Device."
     fi
-    echo "Location sharing and messages are enabled separately under Admin > Devices, step 2 (disabled by default)."
+    echo "Location sharing and messages are enabled separately under Admin > Services (disabled by default)."
     echo "Push-to-talk too, in its own section on the same page (disabled by default)."
     ;;
 
