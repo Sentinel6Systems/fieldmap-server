@@ -3,7 +3,6 @@
 
 The service runs in this process on a port of 127.0.0.1, with its folder in a temporary one;
 the devices are small WebSocket clients written here."""
-import base64
 import http.client
 import importlib.util
 import json
@@ -31,6 +30,9 @@ HOME = {"X-Real-IP": "192.168.1.20"}
 OTHER = {"X-Real-IP": "192.168.1.21"}
 OUTSIDE = {"X-Fieldmap-Fingerprint": "ab" * 20}
 A, B, C = "test-phone-0001", "test-phone-0002", "test-phone-0003"
+# RFC 6455 section 1.3's own example: the key a client sends, and the only right answer to it.
+# Every device here checks the answer, as real WebSocket clients (OkHttp in the app) do.
+RFC_KEY, RFC_ACCEPT = "dGhlIHNhbXBsZSBub25jZQ==", "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
 # An Opus packet: SILK wideband, one frame of 20 ms (TOC 0x48), and some bytes after it.
 PACKET = b"\x48" + bytes(range(40))
 
@@ -40,14 +42,19 @@ class Device:
 
     def __init__(self, port, uid=None, name="Blue", headers=HOME, hello=True):
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
-        key = base64.b64encode(os.urandom(16)).decode()
+        key = RFC_KEY
         extra = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
         self.sock.sendall((f"GET /talk HTTP/1.1\r\nHost: box\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{extra}\r\n").encode())
         self.file = self.sock.makefile("rb")
         self.status = int(self.file.readline().split()[1])
-        while self.file.readline() not in (b"\r\n", b""):
-            pass
+        self.accept = None
+        while (line := self.file.readline()) not in (b"\r\n", b""):
+            field, _, value = line.decode().partition(":")
+            if field.strip().lower() == "sec-websocket-accept":
+                self.accept = value.strip()
+        if self.status == 101 and self.accept != RFC_ACCEPT:
+            raise AssertionError(f"wrong Sec-WebSocket-Accept: {self.accept}")
         self.uid = uid
         if hello and uid:
             self.send({"type": "hello", "version": 1, "uid": uid, "name": name})
@@ -211,6 +218,9 @@ class VoiceServerTest(unittest.TestCase):
         self.assertEqual(self.vs.FORWARDED, ss.FORWARDED)
         for headers in (HOME, OUTSIDE, {}, {"X-Real-IP": "203.0.113.5"}, {**HOME, "Forwarded": "x"}, {"X-Real-IP": "::ffff:10.1.2.3"}):
             self.assertEqual(self.vs.caller(headers), ss.caller(headers), headers)
+
+    def test_handshake_answer(self):
+        self.assertEqual(self.vs.ws_accept(RFC_KEY), RFC_ACCEPT)
 
     def test_websocket_needs_its_headers(self):
         self.switch(True)

@@ -116,7 +116,7 @@ CLIP_ID = re.compile(r"[0-9a-f]{32}")
 FINGERPRINT = re.compile(r"[0-9a-f]{40}")
 # Marks that turn the direction of the text around them: a name could hide what it says.
 TURNING = set("‪‫‬‭‮⁦⁧⁨⁩")
-WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B65"   # RFC 6455's fixed key suffix, the same in every WebSocket server  s6-allow
+WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"   # RFC 6455's fixed key suffix, the same in every WebSocket server  s6-allow
 
 lock = threading.RLock()
 on = False                      # the switch; read from SETTINGS when the service starts
