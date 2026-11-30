@@ -6,8 +6,8 @@
   OS's nginx do not have; without it nginx refused the route cache and routes were worked out every time. When
   nginx still refuses it, the installer now shows nginx's own reason. Run `sudo ./scripts/install-nginx.sh` again.
 
-- **Push-to-talk in Codec 2.** A device may send a transmission (or an upload) in Codec 2, at 1600 or 700 bit/s,
-  instead of Opus: a fifth or a tenth of the data, for the worst links. The codec is chosen per transmission and
+- **Push-to-talk in Codec 2.** A device may send a transmission (or an upload) in Codec 2, at 3200, 1600 or 700
+  bit/s, instead of Opus: from less than half down to a tenth of the data, for weak links. The codec is chosen per transmission and
   given to the listeners; Codec 2 recordings are kept as `.c2` files, which the app plays itself. The server
   checks that each packet is whole frames, at most 1 s, and never converts between codecs. `/mapvoice/info` lists
   the codecs it takes.

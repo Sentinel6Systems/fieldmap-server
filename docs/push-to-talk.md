@@ -33,7 +33,7 @@ OkHttp uses for WebSockets by itself.
 
 | Request | Answer |
 |---|---|
-| `GET /mapvoice/info` | `{"version": 1, "enabled": true, "maxTalk": 60, "codec": {...}, "codecs": ["opus", "codec2-1600", "codec2-700c"], "keepDays": 7}`, also while off |
+| `GET /mapvoice/info` | `{"version": 1, "enabled": true, "maxTalk": 60, "codec": {...}, "codecs": ["opus", "codec2-3200", "codec2-1600", "codec2-700c"], "keepDays": 7}`, also while off |
 | `GET /mapvoice/talk` | the WebSocket (below); `503 {"enabled": false}` while off |
 | `GET /mapvoice/clips?for=<uid>[,<uid>...][&since=<seq>]` | the recordings to everybody, to these devices, and from them, after `seq` |
 | `GET /mapvoice/clips/<id>` | one recording: `audio/ogg` (Ogg Opus) or `application/octet-stream` (.c2); a `Range` header resumes a broken download (below) |
@@ -160,7 +160,7 @@ When the user presses the button:
 ```
 
 `codec`: what the sound of this transmission is in, one of `codecs` in `welcome`: `opus` (without it),
-`codec2-1600` or `codec2-700c` (see "Sound"). The sender picks it, for each transmission.
+`codec2-3200`, `codec2-1600` or `codec2-700c` (see "Sound"). The sender picks it, for each transmission.
 
 The answer is one of:
 
@@ -251,11 +251,18 @@ the same entry `GET /clips` lists.
 Each transmission is in one codec, named in `talk` and given to listeners in `start` (also `granted`, `end`,
 `ended`, and each recording's `codec`). A server from before codecs sends none of these: then it is `opus`.
 
-**Codec 2** (`codec2-1600`, `codec2-700c`; codec2.org, 8 kHz mono): each packet is a whole number of 40 ms frames,
-1 to 25 (at most 1 s), as `c2enc` packs them: 8 bytes a frame for 1600, 4 for 700C (28 bits). The app sends 12
-frames (480 ms) a packet. Anything else is dropped. Its length is the frames times 40 ms. Its recordings are
-Codec 2's own `.c2` file, as `c2enc` writes it and `c2dec` reads it: `C0 DE C2`, version `01 02`, the mode (`02`
-for 1600, `08` for 700C), flags `00`, then the frames; `application/octet-stream`. Android has no player for it: the app
+**Codec 2** (codec2.org, 8 kHz mono): each packet is a whole number of frames, at most 1 s of them, as `c2enc`
+packs them:
+
+| `codec` | Frame | Bytes a frame | Frames a packet | `.c2` mode |
+|---|---|---|---|---|
+| `codec2-3200` | 20 ms | 8 | 1 to 50 | `00` |
+| `codec2-1600` | 40 ms | 8 | 1 to 25 | `02` |
+| `codec2-700c` | 40 ms | 4 (28 bits) | 1 to 25 | `08` |
+
+The app sends 480 ms a packet (fewer frames in the last one of a talk). Anything else is dropped. Its length is
+the frames times the frame's length. Its recordings are Codec 2's own `.c2` file, as `c2enc` writes it and `c2dec`
+reads it: `C0 DE C2`, version `01 02`, the mode, flags `00`, then the frames; `application/octet-stream`. Android has no player for it: the app
 decodes it itself. The server never converts one codec into the other.
 
 **Opus**: the server checks only the first byte of each packet (Opus's TOC, RFC 6716 section 3.1): it must be mono,

@@ -7,8 +7,8 @@ messages. One person talks at a time on each: whoever asks while somebody else t
 who has the floor. Each transmission is also kept on the disk for a week, so a device that was
 away can play what it missed.
 
-The server never decodes the sound. The app encodes it as Opus (mono), or as Codec 2 for a link
-that carries very little, and sends the packets over one WebSocket; the server checks each
+The server never decodes the sound. The app encodes it as Codec 2 (3200, 1600 or 700C bit/s: the
+user's Voice Quality), or as Opus (mono), and sends the packets over one WebSocket; the server checks each
 packet's length and duration, passes it on to the devices that are listening, and writes it into
 a file: Ogg Opus (a standard file that Android's MediaPlayer plays), or Codec 2's own .c2 (the app
 plays that itself). The sender picks the codec, per transmission. docs/push-to-talk.md is the
@@ -88,12 +88,13 @@ INDEX = os.path.join(VOICE, "clips.json")           # what they are: who, to who
 
 VERSION = 1
 CODEC = {"name": "opus", "channels": 1, "sampleRate": 16000, "bitrate": 8000, "frameMs": 120}   # what the app sends; told, not enforced
-# The codecs a transmission may be in: Opus, or Codec 2 (codec2.org) in one of two modes, each a
-# frame of 40 ms in a fixed number of bytes (c2enc's packing), and its number in a .c2 file's header.
-CODEC2 = {"codec2-1600": (8, 2), "codec2-700c": (4, 8)}
+# The codecs a transmission may be in: Opus, or Codec 2 (codec2.org) in one of three modes, each a
+# frame of a fixed length in a fixed number of bytes (c2enc's packing): bytes, milliseconds, and its
+# number in a .c2 file's header.
+CODEC2 = {"codec2-3200": (8, 20, 0), "codec2-1600": (8, 40, 2), "codec2-700c": (4, 40, 8)}
 CODECS = ["opus", *CODEC2]
 C2_MAGIC = b"\xc0\xde\xc2"
-MAX_C2_FRAMES = 25              # frames in one Codec 2 packet: 1 s
+MAX_C2_MS = 1000                # milliseconds of sound in one Codec 2 packet
 CLIP_KEYS = ("seq", "id", "from", "name", "to", "time", "ms", "bytes", "codec")
 MAX_TALK = 60                   # seconds one transmission may last, like a radio's time-out timer
 SILENCE = 2.0                   # seconds without a packet that end a transmission (a device that went quiet)
@@ -260,10 +261,11 @@ def packet_samples(codec, packet):
     """A packet's length in 48 kHz samples, in its codec; ValueError for one that does not fit it."""
     if codec == "opus":
         return opus_samples(packet)
-    size = CODEC2[codec][0]
-    if not packet or len(packet) % size or len(packet) // size > MAX_C2_FRAMES:
-        raise ValueError(f"A {codec} packet is 1 to {MAX_C2_FRAMES} frames of {size} bytes.")
-    return len(packet) // size * 40 * 48
+    size, ms, _ = CODEC2[codec]
+    most = MAX_C2_MS // ms
+    if not packet or len(packet) % size or len(packet) // size > most:
+        raise ValueError(f"A {codec} packet is 1 to {most} frames of {size} bytes.")
+    return len(packet) // size * ms * 48
 
 
 def clip_data(codec, packets):
@@ -271,7 +273,7 @@ def clip_data(codec, packets):
     mode, flags; then the frames)."""
     if codec == "opus":
         return ogg_opus(packets)
-    return C2_MAGIC + bytes([1, 2, CODEC2[codec][1], 0]) + b"".join(p for p, _ in packets)
+    return C2_MAGIC + bytes([1, 2, CODEC2[codec][2], 0]) + b"".join(p for p, _ in packets)
 
 
 def clip_path(clip_id, codec):

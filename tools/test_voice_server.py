@@ -563,8 +563,10 @@ class VoiceServerTest(unittest.TestCase):
         self.assertEqual(samples("codec2-1600", bytes(8)), 1920)          # one frame: 40 ms
         self.assertEqual(samples("codec2-1600", bytes(96)), 12 * 1920)    # what the app sends: 480 ms
         self.assertEqual(samples("codec2-700c", bytes(100)), 25 * 1920)   # the most: 1 s
+        self.assertEqual(samples("codec2-3200", bytes(8)), 960)           # 3200: frames of 20 ms
+        self.assertEqual(samples("codec2-3200", bytes(400)), 50 * 960)    # the most: 1 s
         for codec, bad in (("codec2-1600", b""), ("codec2-1600", bytes(7)), ("codec2-1600", bytes(208)), ("codec2-700c", bytes(6)),
-                           ("codec2-700c", bytes(104))):
+                           ("codec2-700c", bytes(104)), ("codec2-3200", bytes(408)), ("codec2-3200", bytes(12))):
             with self.assertRaises(ValueError, msg=(codec, len(bad))):
                 samples(codec, bad)
         self.assertEqual(samples("opus", PACKET), 960)
@@ -572,8 +574,8 @@ class VoiceServerTest(unittest.TestCase):
     def test_codec2_talk_relayed_and_kept(self):
         self.switch(True)
         a, b = self.device(A, "Alpha"), self.device(B, "Bravo", OTHER)
-        self.assertEqual(a.welcome["codecs"], ["opus", "codec2-1600", "codec2-700c"])
-        self.assertEqual(self.ask("GET", "/info")[1]["codecs"], ["opus", "codec2-1600", "codec2-700c"])
+        self.assertEqual(a.welcome["codecs"], ["opus", "codec2-3200", "codec2-1600", "codec2-700c"])
+        self.assertEqual(self.ask("GET", "/info")[1]["codecs"], ["opus", "codec2-3200", "codec2-1600", "codec2-700c"])
         a.send({"type": "talk", "to": "*", "codec": "speex"})
         self.assertEqual(a.expect("denied")["reason"], "codec")
         a.send({"type": "talk", "to": "*", "codec": "codec2-700c"})
@@ -625,6 +627,18 @@ class VoiceServerTest(unittest.TestCase):
         data = self.ask("GET", "/clips/" + clip_id)[1]
         self.assertEqual(data[:7], b"\xc0\xde\xc2\x01\x02\x02\x00")
         self.assertEqual(len(data), 7 + 3 * 96)
+
+    def test_codec2_3200_kept(self):
+        self.switch(True)
+        a = self.device(A, "Alpha")
+        a.send({"type": "talk", "to": "*", "codec": "codec2-3200"})
+        clip_id = a.expect("granted")["id"]
+        a.sound(bytes(192))                                 # 24 frames of 20 ms: 480 ms
+        a.sound(bytes(56))                                  # the last packet of a talk: fewer
+        a.send({"type": "release"})
+        ended = a.expect("ended")
+        self.assertEqual((ended["ms"], ended["codec"]), (620, "codec2-3200"))
+        self.assertEqual(self.ask("GET", "/clips/" + clip_id)[1][:7], b"\xc0\xde\xc2\x01\x02\x00\x00", "mode 0: 3200")
 
     def test_no_delay(self):
         self.switch(True)
