@@ -787,6 +787,34 @@ class RemoteServerTest(unittest.TestCase):
         self.assertFalse(json.load(open(self.rs.SETTINGS))["netbird"])
         self.assertFalse(os.path.exists(self.rs.NETBIRD_KEY))
 
+    def test_the_page_removes_the_netbird_connection_for_another_account(self):
+        self.connect_netbird(management="https://netbird.example.com")
+        self.netbird_says()
+        self.rs.save_netbird(isolation={"id": "0a1b2c3d", "deviceKey": {"id": "k1", "expires": 0}})
+        asked = open(self.rs.NETBIRD_APPLY).read()
+        done = self.post("/netbird/forget", {})
+        self.assertEqual(200, done.status, done.body)
+        self.assertEqual(("direct", False), (done.body["way"], done.body["netbird"]["keySet"]))
+        self.assertEqual("https://api.netbird.io:443", done.body["netbird"]["management"], "the other server is forgotten too")
+        self.assertFalse(done.body["netbird"]["isolation"].get("managed"))
+        for name in ("fieldmap-server-0a1b2c3d", "fieldmap-devices-0a1b2c3d"):
+            self.assertIn(name, done.body["note"])
+        self.assertFalse(os.path.exists(self.rs.NETBIRD_KEY))
+        self.assertFalse(os.path.exists(self.rs.NETBIRD))
+        self.assertFalse(json.load(open(self.rs.SETTINGS))["netbird"])
+        # Root's part (scripts/remote.sh netbird-apply) is asked for: the client's identity goes.
+        self.assertTrue(os.path.isfile(self.rs.NETBIRD_FORGET))
+        self.assertNotEqual(asked, open(self.rs.NETBIRD_APPLY).read())
+        self.assertIn("FIELDMAP_NETBIRD=off", open(self.rs.NETBIRD_CLIENT).read())
+        # Another account: a new key connects as on a server that never had NetBird.
+        self.assertEqual("netbird", self.connect_netbird().body["way"])
+        self.assertEqual(403, self.post("/netbird/forget", {}, {"X-Real-IP": "203.0.113.30"}).status, "on the local network only")
+
+    def test_removing_netbird_from_a_server_without_it_changes_nothing(self):
+        done = self.post("/netbird/forget", {})
+        self.assertEqual((200, ""), (done.status, done.body["note"]))
+        self.assertFalse(os.path.exists(self.rs.NETBIRD_DIR))
+
     def test_netbird_says_in_plain_words_why_it_does_not_connect(self):
         self.connect_netbird()
         self.assertEqual("starting", self.rs.netbird_report()["status"])

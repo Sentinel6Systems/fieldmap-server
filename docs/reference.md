@@ -786,7 +786,7 @@ routes to the route service directly (`fieldmap-brouter:17777`, or `127.0.0.1:17
 ./scripts/remote.sh pair            # open pairing for ten minutes
 ./scripts/remote.sh devices         # the paired devices
 ./scripts/remote.sh remove <id>     # lock one out, at once
-./scripts/remote.sh netbird-forget  # take NetBird off the server: the container, the setup key, the server's NetBird identity
+./scripts/remote.sh netbird-forget  # take NetBird off the server: the container, the setup key, the server's NetBird identity (the page's Remove NetBird Connection)
 ./scripts/remote.sh off             # remove it (the services, the gateway, the Devices page); the paired devices and the firewall are kept
 ./scripts/install.sh --no-remote    # install without it (beside a machine's own nginx: sudo REMOTE=no ./scripts/install-nginx.sh); the firewall is still put up
 ```

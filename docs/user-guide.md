@@ -588,12 +588,19 @@ after you change policies in the dashboard. The device key lasts a year; before 
 Key**. Devices already paired keep working; the old key is revoked. A device you remove on the Devices page stays a
 NetBird peer: delete it under **Peers** (the next check lists it). If the page reports a changed or missing group or
 policy, press **Repair Network Isolation**. While isolation is set up, **Change Setup Key** is not offered: a key
-typed by hand would put new devices outside the segment. To stop, run `./scripts/remote.sh netbird-forget`; it
-names the groups, policy and key to delete in the dashboard.
+typed by hand would put new devices outside the segment. To stop, press **Remove NetBird Connection**; the page
+then names the groups, policy and key to delete in the dashboard.
 
 **Stop using NetBird:** choose **Port Forwarding** under **Remote Connectivity Method**. The server keeps the key
-for later. To remove NetBird from the server completely, run `./scripts/remote.sh netbird-forget` and delete
-the server's peer (`fieldmap-server-<id>`) under **Peers** in the dashboard.
+for later.
+
+**Remove NetBird, or link another NetBird account:** under **Remote Connectivity Method**, press **Remove NetBird
+Connection**. The server leaves its NetBird network and deletes the setup key and its network isolation settings;
+the method changes to Port Forwarding. The page then names what to delete in the old account's dashboard: the
+server's peer (`fieldmap-server-<id>`) under **Peers** and, if network isolation was set up, its groups, policy and
+key. To link another account, select **NetBird VPN** and enter that account's setup key. Devices stay paired; each
+one must be on the local network once to pick up the new account. (`./scripts/remote.sh netbird-forget` on the
+server does the same.)
 
 **A lost device:** press **Remove** beside it on the Devices page, delete it under **Peers** in the NetBird
 dashboard, revoke the setup key, create a new one, and enter it on the Remote Access page with **Change Setup Key**

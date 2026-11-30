@@ -2,6 +2,11 @@
 
 ## Since v1.0.0
 
+- **Remove NetBird Connection.** A button on the Remote Access page takes NetBird off the server: the client and its
+  identity, the setup key, the management server and the network isolation settings. The server can then join
+  another NetBird account as a new peer. The page names what is left to delete in the old account's dashboard.
+  Before, only `./scripts/remote.sh netbird-forget` on the server did this.
+
 - **Admin pages reordered; the row of Admin pages stays in view.** The second row of the header (the Admin pages)
   no longer scrolls away. Its pages are now **Remote Access** (with the Remote Connectivity switch, which moved
   here from Devices), **Services** (new: Location Sharing and Messages, the mesh radio channel, Push-to-Talk),

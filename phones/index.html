@@ -143,6 +143,11 @@
       <span><b>NetBird VPN</b><span class="quiet">For Starlink, cellular internet, or a router you cannot configure.
         Requires a NetBird account.</span></span></label>
     <p class="quiet" id="way-note"></p>
+    <div class="row" id="nb-forget-row" hidden>
+      <button id="nb-forget" type="button" class="danger">Remove NetBird Connection</button>
+      <span class="quiet">Takes this server out of its NetBird account, to link another account or to stop using NetBird.</span>
+    </div>
+    <p class="reach" id="nb-forgot" hidden></p>
   </section>
 
   <section class="card" id="outside-card" data-for="access">
@@ -386,6 +391,9 @@
       ? "Enter the setup key below and click Connect. Until then, Port Forwarding stays in use."
       : viaNetbird ? "Method in use: NetBird VPN. Port forwarding is disabled."
       : "Method in use: Port Forwarding. NetBird VPN is disabled.";
+    // Something of NetBird is on the server: it can be taken off (for another account, or for good).
+    $("nb-forget-row").hidden = !(nb.keySet || viaNetbird);
+    if (viaNetbird) $("nb-forgot").hidden = true;
     $("forward-card").hidden = shown !== "direct";
     $("netbird-card").hidden = shown !== "netbird";
     $("manual").checked = fw.manual;
@@ -569,6 +577,22 @@
     act("way", { way: "netbird" });
   };
   $("nb-change").onclick = () => { changeKey = true; show(); };
+  $("nb-forget").onclick = async () => {
+    if (!confirm("Remove the NetBird connection from this server?\n\nThe server leaves its NetBird network and deletes the setup key and its network isolation settings. " +
+      "Remote Connectivity Method changes to Port Forwarding. Devices stay paired, but remote devices cannot connect through NetBird until you connect the server to a NetBird account again and they have been on the local network once.")) return;
+    busy = true;
+    try {
+      const done = await call("netbird/forget", {});
+      error(null);
+      wantNetbird = false; changeKey = false; managementEdited = false;
+      $("nb-key").value = "";
+      $("nb-forgot").textContent = "The NetBird connection is removed from this server. " + (done.note || "") +
+        " To link another account, select NetBird VPN and enter that account's setup key.";
+      $("nb-forgot").hidden = false;
+    } catch (e) { error(e); }
+    busy = false;
+    show();
+  };
   $("nb-management").oninput = () => { managementEdited = true; };
   $("nb-connect").onclick = async () => {
     if (lastWay !== "netbird" && !confirm("Connect to NetBird VPN? Port forwarding will be disabled." + MOVE)) return;

@@ -11,6 +11,7 @@
 #   ./scripts/remote.sh devices        the paired phones
 #   ./scripts/remote.sh remove <id>    lock one out
 #   ./scripts/remote.sh netbird-forget take NetBird off the box: its setup key and its place in the NetBird network
+#                                      (the same as Remove NetBird Connection on the Remote access page)
 #   ./scripts/remote.sh off            remove it: the gateway, the services, the Devices page (the box's
 #                                      firewall stays, closed to everything from outside)
 #                                      (to switch remote access off and on: Admin, Remote Access; sharing: Admin, Services)
@@ -381,6 +382,14 @@ netbird-apply)
     # Makes the NetBird container what the Remote access page asked for: running (downloaded
     # first, the first time) or gone. Run as root by fieldmap-netbird.path when the service
     # touches data/remote/netbird/apply-request, and by "setup".
+    # Remove NetBird Connection on the Remote access page: the client and its identity go first,
+    # so that the server joins the next NetBird account as a new peer.
+    if [ -f "$NETBIRD_DIR/forget-request" ]; then
+        netbird_stop
+        $SUDO rm -rf "$NETBIRD_DIR/state"
+        $SUDO rm -f "$NETBIRD_DIR/forget-request" "$NETBIRD_DIR/status.json" "$NETBIRD_DIR/status.for" "$NETBIRD_DIR/problem" "$NETBIRD_DIR/key-check"
+        echo "NetBird's identity on this server is deleted."
+    fi
     want="$(netbird_setting FIELDMAP_NETBIRD)"
     management="$(netbird_setting NB_MANAGEMENT_URL)"
     if [ "$want" = on ] && [ -n "$management" ]; then

@@ -557,7 +557,11 @@
     <div class="caution"><b>Caution</b>Keep the setup key secret. Change the connectivity method only while the
       devices are on the local network or can get to it: a device that is away when you change it can't connect
       until it has been on the local network once.</div>
-    <p id="netbird-stop">To stop using NetBird, choose <b>Port Forwarding</b>. The server keeps the key. If a device
+    <p id="netbird-stop">To stop using NetBird, choose <b>Port Forwarding</b>. The server keeps the key. To take
+      NetBird off the server, or to link another NetBird account, press <b>Remove NetBird Connection</b> under
+      <b>Remote Connectivity Method</b>: the server leaves its NetBird network and deletes the setup key, and the
+      page names what to delete in the old account's dashboard. Then select <b>NetBird VPN</b> and enter the other
+      account's setup key. Devices stay paired; each must be on the local network once to pick up the change. If a device
       is lost: press <b>Remove</b> beside it on the <b>Devices</b> page, delete it under <b>Peers</b> in the NetBird
       dashboard, revoke the setup key, create a new one, and enter it with <b>Change Setup Key</b> and
       <b>Connect</b>. The other devices keep working.</p>

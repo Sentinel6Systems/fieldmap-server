@@ -101,6 +101,7 @@ NETBIRD_APPLY = os.path.join(NETBIRD_DIR, "apply-request")  # fieldmap-netbird.p
 NETBIRD_STATUS = os.path.join(NETBIRD_DIR, "status.json")   # `netbird status --json`, every few seconds
 NETBIRD_STATUS_FOR = os.path.join(NETBIRD_DIR, "status.for")    # the apply-request that the running client answers
 NETBIRD_PROBLEM = os.path.join(NETBIRD_DIR, "problem")      # why NetBird could not connect, if it could not
+NETBIRD_FORGET = os.path.join(NETBIRD_DIR, "forget-request")     # scripts/remote.sh netbird-apply then deletes the client's identity
 NETBIRD_CHECK = os.path.join(NETBIRD_DIR, "key-check")      # "unchecked": the box joined before, NetBird did not look at the new key
 PAGE = os.path.join(ROOT, "phones")                 # the Devices page, and Admin's Remote access page
 SHARED = os.path.join(ROOT, "ui")                   # the look and the header every page shares
@@ -1078,6 +1079,52 @@ def set_netbird(management=None, key=None):
     set_way("netbird")
 
 
+def forget_netbird(ask_root=True):
+    """Takes NetBird off the server (the Remote Access page's Remove NetBird Connection, and
+    scripts/remote.sh netbird-forget): the setup key, the management server, the network isolation
+    record and, through scripts/remote.sh netbird-apply as root (ask_root), the client and its
+    identity, so that the server can join another NetBird account as a new peer. The router's
+    port is the way in again. Returns what is left to delete in the NetBird dashboard, which
+    only the account's owner can do."""
+    with isolation_lock:
+        managed = load_isolation().get("id", "")
+        nb = load_netbird()
+        server = isolation.names(managed or nb.get("installId", ""))["server"] if managed or nb.get("installId") else ""
+        if ask_root and (nb or os.path.isfile(NETBIRD_CLIENT)):
+            os.makedirs(NETBIRD_DIR, exist_ok=True)
+            os.chmod(NETBIRD_DIR, 0o700)
+            write_private(NETBIRD_FORGET, b"forget\n")
+            write_private(NETBIRD_CLIENT, ("NB_MANAGEMENT_URL=%s\nFIELDMAP_NETBIRD=off\n" % NETBIRD_CLOUD).encode())
+        for path in (NETBIRD, NETBIRD_KEY, NETBIRD_PROBLEM, NETBIRD_CHECK, NETBIRD_STATUS, NETBIRD_STATUS_FOR) + (() if ask_root else (NETBIRD_CLIENT,)):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        was = way()
+        # Without NetBird, the router's port is the way in again.
+        save_settings(netbird=False, way="direct")
+        # The devices' addresses in the old NetBird network mean nothing in another one.
+        last_nb_address.clear()
+        with lock:
+            devices = load_devices()
+            if any("netbirdAddress" in d for d in devices):
+                for d in devices:
+                    d.pop("netbirdAddress", None)
+                save_devices(devices)
+        if ask_root and os.path.isfile(NETBIRD_FORGET):
+            write_private(NETBIRD_APPLY, secrets.token_hex(8).encode())
+            os.chmod(NETBIRD_APPLY, 0o644)
+            if enabled() and was == "netbird":
+                threading.Thread(target=check_router, daemon=True).start()
+    left = []
+    if server:
+        left.append("the peer %s (Peers)" % server)
+    if managed:
+        n = isolation.names(managed)
+        left.append("the groups %s and %s, the policy %s and the setup key %s" % (n["server"], n["devices"], n["policy"], n["key"]))
+    return ("In the NetBird dashboard, delete " + ", and ".join(left) + ".") if left else ""
+
+
 def netbird_state():
     """What the NetBird client in the container says, or None when it is not running:
     {"connected", "address", "network", "error"}."""
@@ -1446,7 +1493,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.body()
         if self.path not in ("/enrol", "/pairing", "/remove", "/enabled", "/auto-off", "/recheck", "/forwarding", "/find-address", "/new-port",
-                             "/way", "/netbird", "/netbird/isolation"):
+                             "/way", "/netbird", "/netbird/isolation", "/netbird/forget"):
             return self.send(404, {"error": "Not found."})
         if not lan(self.headers):
             return self.send(403, {"error": "Devices can be paired on the local network only."})
@@ -1498,6 +1545,11 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.send(409, {"error": str(e)})
             return self.send(200, {**self.info(), "note": note})
+        if self.path == "/netbird/forget":
+            # Takes NetBird off the server, for another NetBird account or for good. The answer's
+            # "note" says what is left to delete in the NetBird dashboard.
+            note = forget_netbird()
+            return self.send(200, {**self.info(), "note": note})
         if self.path == "/netbird":
             # {"on": true, "management": "...", "setupKey": "..."} keeps the key and the server and
             # makes NetBird the way in (a key that is kept needs no typing again); {"on": false}
@@ -1512,10 +1564,10 @@ class Handler(BaseHTTPRequestHandler):
             if key and isolated():
                 # A key typed by hand would put new devices outside this server's segment.
                 return self.send(409, {"error": "Network isolation manages this server's setup key. Use Replace Device Key "
-                                                "instead. To stop network isolation, run ./scripts/remote.sh netbird-forget."})
+                                                "instead. To stop network isolation, use Remove NetBird Connection."})
             if on and isolated() and management and management != (load_netbird().get("management") or NETBIRD_CLOUD):
                 return self.send(409, {"error": "Network isolation is set up for the current management server. To change "
-                                                "the server, run ./scripts/remote.sh netbird-forget first."})
+                                                "the server, use Remove NetBird Connection first."})
             if on and not key and not netbird_key():
                 return self.send(400, {"error": "Enter a setup key first."})
             if on:
@@ -1684,18 +1736,10 @@ def main():
         else:
             sys.exit(f"No device with the id {args.id}. See: remote-server.py devices")
     elif args.command == "netbird-forget":
-        managed = load_isolation().get("id", "")
-        for path in (NETBIRD, NETBIRD_KEY, NETBIRD_CLIENT):
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-        # Without NetBird, the router's port is the way in again.
-        save_settings(netbird=False, way="direct")
-        if managed:
-            n = isolation.names(managed)
-            print("NetBird is forgotten on this server. Network isolation was set up: delete the groups %s and %s, the "
-                  "policy %s and the setup key %s in the NetBird dashboard." % (n["server"], n["devices"], n["policy"], n["key"]))
+        # scripts/remote.sh netbird-forget has taken the client and its folder away already (as root).
+        note = forget_netbird(ask_root=False)
+        if note:
+            print("NetBird is forgotten on this server. " + note)
     elif args.command == "router":
         state = check_router()
         print(json.dumps(state, indent=1))
