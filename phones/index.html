@@ -721,7 +721,8 @@
     $(id).onchange = () => act("defaults", { sharing: $("def-sharing").checked, pushToTalk: $("def-ptt").checked, voiceQuality: $("def-quality").value });
   }
   show();
-  setInterval(show, 1000);
+  // Not while the tab is hidden: nobody looks, and each round asks the server several things.
+  setInterval(() => { if (!document.hidden) show(); }, 1000);
 })();
 </script>
 </body>

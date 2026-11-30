@@ -959,13 +959,9 @@ def status():
 def web_port():
     """Host port of the map viewer and print tool (.env, see .env.example)."""
     try:
-        with open(os.path.join(ROOT, ".env")) as f:
-            for line in f:
-                if line.startswith("WEB_PORT="):
-                    return int(line.split("=", 1)[1])
-    except (OSError, ValueError):
-        pass
-    return 80
+        return int(setting("WEB_PORT", "80"))
+    except ValueError:
+        return 80
 
 
 # ---------- the web server ----------

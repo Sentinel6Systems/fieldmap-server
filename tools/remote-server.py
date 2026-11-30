@@ -1483,7 +1483,8 @@ def lan(headers):
         return False
     if getattr(address, "ipv4_mapped", None):
         address = address.ipv4_mapped
-    return any(address in network for network in LOCAL_NETWORKS + own_prefixes())
+    # The box's own prefixes are asked for (the `ip` command) only when the usual local ranges do not hold it.
+    return any(address in network for network in LOCAL_NETWORKS) or any(address in network for network in own_prefixes())
 
 
 class Handler(BaseHTTPRequestHandler):

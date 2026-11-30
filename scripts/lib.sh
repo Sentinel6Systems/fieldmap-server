@@ -280,12 +280,6 @@ free_gb() {
     df -BG --output=avail "$1" | tail -1 | tr -dc '0-9'
 }
 
-# Area of a bounding box in square degrees.
-# Arguments: MIN_LON MIN_LAT MAX_LON MAX_LAT
-bbox_area() {
-    python3 -c "print(round(max(0, $3 - $1) * max(0, $4 - $2), 1))"
-}
-
 # Stop with a clear message when a drive has less free space than a step
 # needs. The numbers are estimates with a safety margin.
 # Arguments: DIR NEEDED_GB WHAT
