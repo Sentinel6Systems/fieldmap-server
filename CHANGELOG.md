@@ -2,6 +2,11 @@
 
 ## Since v1.0.0
 
+- **Live sound and positions never wait for the disk.** Push-to-talk wrote each recording, and location
+  sharing each marker and message, while holding the lock that every sound packet and position needs; on a slow
+  SD card a talk going on could stall. The files are now written first, and the lock is held only to change
+  what is in memory. A message that could not be written is no longer kept in memory either.
+
 - **Only JSON to the services.** The sharing, push-to-talk and remote access services now refuse a request
   body that is not `Content-Type: application/json` (HTTP 415). Before, a web page on another site, open in a
   browser on the local network, could switch them or add a device with a plain form or text POST. The app and the

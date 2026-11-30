@@ -459,11 +459,35 @@ class VoiceServerTest(unittest.TestCase):
         # Over the size limit: the oldest go first.
         size = self.vs.clips["list"][0]["bytes"]
         with mock.patch.object(self.vs, "max_bytes", return_value=size + 10):
-            self.vs.tidy()
+            for i in self.vs.tidy():
+                self.vs.remove_file(i)
         self.assertEqual([c["id"] for c in self.vs.clips["list"]], ids[2:])
         self.assertEqual(self.ask("POST", "/admin", body={"deleteClips": True})[1]["clips"], 0)
         self.assertEqual(os.listdir(os.path.join(self.tmp.name, "clips")), [])
         self.assertEqual(self.ask("GET", "/clips/" + ids[2])[0], 404)
+
+    def test_live_sound_never_waits_for_the_disk(self):
+        # A slow SD card: while a recording is written, the lock every sound packet needs is free.
+        self.vs.load_clips()
+        writing, done = threading.Event(), threading.Event()
+        real = self.vs.write_private
+
+        def slow(path, data):
+            writing.set()
+            done.wait(5)
+            real(path, data)
+
+        line = {"from": A, "name": "Blue", "to": "*", "time": "2026-01-31T12:00:00Z", "ms": 1000, "codec": "codec2-1600"}
+        with mock.patch.object(self.vs, "write_private", side_effect=slow):
+            keeper = threading.Thread(target=self.vs.add_clip, args=("ab" * 16, b"\xc0\xde\xc2\x01\x02\x02\x00" + bytes(200), line))
+            keeper.start()
+            self.assertTrue(writing.wait(5))
+            free = self.vs.lock.acquire(timeout=1)
+            self.assertTrue(free, "the lock was held during the write")
+            self.vs.lock.release()
+            done.set()
+            keeper.join(5)
+        self.assertEqual([c["id"] for c in self.vs.clips["list"]], ["ab" * 16])
 
     def test_recording_in_parts(self):
         self.switch(True)

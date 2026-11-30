@@ -614,6 +614,42 @@ class ShareServerTest(unittest.TestCase):
             self.assertTrue(self.ss.on)
         self.assertEqual(first + 1, self.ask("DELETE", "/markers/" + MARKER).body["rev"], "and works again when the disk does")
 
+    def test_a_message_that_cannot_be_written_down_is_not_kept(self):
+        with mock.patch.object(self.ss, "write_private", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(507, self.ask("POST", "/messages", self.message()).status)
+        self.assertEqual([], self.ask("GET", "/messages?for=test-phone-0002").body["messages"])
+        self.ask("POST", "/messages", self.message())
+        with mock.patch.object(self.ss, "write_private", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(507, self.ask("POST", "/messages/delivered", {"ids": ["test-msg-0001"], "by": "test-phone-0002"}).status)
+        self.assertEqual(1, len(self.ask("GET", "/messages?for=test-phone-0002").body["messages"]), "still waiting")
+
+    def test_positions_never_wait_for_the_disk(self):
+        # A slow SD card: while a marker or a message is written, /state and /position go on.
+        writing, done = threading.Event(), threading.Event()
+        real = self.ss.write_private
+
+        def slow(path, data):
+            writing.set()
+            done.wait(5)
+            real(path, data)
+
+        for method, path, body in (("PUT", "/markers/" + MARKER, marker()), ("POST", "/messages", self.message())):
+            writing.clear()
+            done.clear()
+            with mock.patch.object(self.ss, "write_private", side_effect=slow):
+                change = threading.Thread(target=self.ask, args=(method, path, body))
+                change.start()
+                self.assertTrue(writing.wait(5))
+                got = []
+                reader = threading.Thread(target=lambda: got.append((self.ask("POST", "/position", position()).status,
+                                                                     self.ask("GET", "/state").status)))
+                reader.start()
+                reader.join(2)
+                self.assertEqual([(204, 200)], got, path)
+                done.set()
+                change.join(5)
+        self.assertEqual([MARKER], [m["id"] for m in self.ask("GET", "/state").body["markers"]])
+
     def test_a_file_that_cannot_be_read_is_put_aside(self):
         self.ask("PUT", "/markers/" + MARKER, marker())
         with open(self.ss.MARKERS, "w") as f:

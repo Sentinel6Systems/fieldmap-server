@@ -139,6 +139,10 @@ TURNING = set("‪‫‬‭‮⁦⁧⁨⁩")
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"   # RFC 6455's fixed key suffix, the same in every WebSocket server  s6-allow
 
 lock = threading.RLock()
+# Writing to the disk (an SD card may take a second) is done holding `disk`, never `lock`, which
+# every live sound packet needs. `disk` keeps the recordings' files and clips.json in order; it is
+# taken before `lock`, never inside it.
+disk = threading.Lock()
 on = False                      # the switch; read from SETTINGS when the service starts
 devices = {}                    # uid -> Connection, the devices connected now
 talks = {}                      # talk id -> Talk, the transmissions going on now
@@ -215,8 +219,9 @@ def set_enabled(value):
     """Off: every connection is closed at once (and every transmission ends). The recordings
     stay on the disk."""
     global on
-    with lock:
+    with disk:
         write_private(SETTINGS, json.dumps({"enabled": bool(value)}).encode())
+    with lock:
         on = bool(value)
         gone = [] if on else list(devices.values())
     for c in gone:
@@ -394,7 +399,8 @@ def load_clips():
             stem, ext = os.path.splitext(name)
             if ext in (".opus", ".c2") and CLIP_ID.fullmatch(stem):
                 os.unlink(os.path.join(CLIPS, name))
-        tidy()
+        for i in tidy():
+            remove_file(i)
         return clips
 
 
@@ -407,12 +413,15 @@ def remove_file(clip_id):
 
 
 def save_index():
-    write_private(INDEX, json.dumps(clips).encode())
+    """Writes clips.json as the list is now. Called holding `disk`, not `lock`."""
+    with lock:
+        data = json.dumps(clips).encode()
+    write_private(INDEX, data)
 
 
 def tidy(room=0):
-    """Drops what is older than a week, and the oldest until `room` more bytes fit. True when
-    something went (the list is then written by the caller)."""
+    """Takes what is older than a week, and the oldest until `room` more bytes fit, off the list
+    (holding `lock`); the ids that went, whose files the caller removes (holding `disk`)."""
     limit, most = time.time() - KEEP_DAYS * 86400, max_bytes()
     gone = [c for c in clips["list"] if c["at"] < limit]
     kept = [c for c in clips["list"] if c["at"] >= limit]
@@ -420,35 +429,49 @@ def tidy(room=0):
     while kept and (total + room > most or len(kept) >= MAX_CLIPS):
         total -= kept[0]["bytes"]
         gone.append(kept.pop(0))
-    for c in gone:
-        remove_file(c["id"])
     clips["list"] = kept
-    return bool(gone)
+    return [c["id"] for c in gone]
 
 
-def keep_clip(talk):
-    """Writes a transmission that has ended to the disk; its line in clips.json, or None when it
-    was too short to keep, or the disk is full."""
-    data = clip_data(talk.codec, talk.packets)
-    with lock:
-        if not clips["seq"]:
-            load_clips()
-        if len(data) > max_bytes():
-            return None
-        tidy(len(data))
+def add_clip(clip_id, data, line, replace=False):
+    """Writes a recording and its line in clips.json, holding `lock` only to change the list;
+    the line, or None when the disk is full. `replace`: one of the same id goes first."""
+    with disk:
+        with lock:
+            if not clips["seq"]:
+                load_clips()
+            if len(data) > max_bytes():
+                return None
+            gone = [clip_id] if replace else []     # the live part, perhaps in the other codec
+            clips["list"] = [c for c in clips["list"] if c["id"] not in gone]
+            gone += tidy(len(data))
+        for i in gone:
+            remove_file(i)
         try:
-            write_private(clip_path(talk.id, talk.codec), data)
-            entry = {"seq": clips["seq"] + 1, "id": talk.id, "from": talk.by.uid, "name": talk.by.name, "to": talk.to,
-                     "time": talk.time, "at": time.time(), "ms": talk.ms(), "bytes": len(data), "codec": talk.codec}
-            clips["list"].append(entry)
-            clips["seq"] += 1
+            write_private(clip_path(clip_id, line["codec"]), data)
+            with lock:
+                entry = {"seq": clips["seq"] + 1, "id": clip_id, **line, "at": time.time(), "bytes": len(data)}
+                clips["list"].append(entry)
+                clips["seq"] += 1
             save_index()
             return entry
         except OSError as e:
-            clips["list"] = [c for c in clips["list"] if c["id"] != talk.id]
-            remove_file(talk.id)
+            with lock:
+                clips["list"] = [c for c in clips["list"] if c["id"] != clip_id]
+            remove_file(clip_id)
+            try:
+                save_index()
+            except OSError:
+                pass
             print("A recording could not be written: %s" % e, flush=True)
             return None
+
+
+def keep_clip(talk):
+    """Writes a transmission that has ended to the disk; its line in clips.json, or None when the
+    disk is full."""
+    return add_clip(talk.id, clip_data(talk.codec, talk.packets),
+                    {"from": talk.by.uid, "name": talk.by.name, "to": talk.to, "time": talk.time, "ms": talk.ms(), "codec": talk.codec})
 
 
 # ---------- uploads ----------
@@ -494,27 +517,9 @@ def read_talk(data, codec="opus"):
 def store_upload(clip_id, u, packets):
     """Keeps a finished upload as a recording, in place of one with the same id (it gets a new seq);
     its line in clips.json, or None when the disk is full."""
-    data = clip_data(u["codec"], packets)
-    ms = sum(n for _, n in packets) // 48
-    with lock:
-        if not clips["seq"]:
-            load_clips()
-        clips["list"] = [c for c in clips["list"] if c["id"] != clip_id]
-        remove_file(clip_id)            # the live part, perhaps in the other codec
-        tidy(len(data))
-        try:
-            write_private(clip_path(clip_id, u["codec"]), data)
-            entry = {"seq": clips["seq"] + 1, "id": clip_id, "from": u["uid"], "name": u["name"], "to": u["to"],
-                     "time": u["time"], "at": time.time(), "ms": ms, "bytes": len(data), "codec": u["codec"]}
-            clips["list"].append(entry)
-            clips["seq"] += 1
-            save_index()
-            return entry
-        except OSError as e:
-            remove_file(clip_id)
-            save_index()
-            print("An uploaded recording could not be written: %s" % e, flush=True)
-            return None
+    return add_clip(clip_id, clip_data(u["codec"], packets),
+                    {"from": u["uid"], "name": u["name"], "to": u["to"], "time": u["time"], "ms": sum(n for _, n in packets) // 48,
+                     "codec": u["codec"]}, replace=True)
 
 
 def tell_clip(entry, uploaded=False):
@@ -605,8 +610,16 @@ def clips_for(uids, since=None):
     with lock:
         if not clips["seq"]:
             load_clips()
-        if tidy():
-            save_index()
+        stale = any(c["at"] < time.time() - KEEP_DAYS * 86400 for c in clips["list"])
+    if stale:                           # older than a week: gone from the list and the disk first
+        with disk:
+            with lock:
+                gone = tidy()
+            for i in gone:
+                remove_file(i)
+            if gone:
+                save_index()
+    with lock:
         wanted = set(uids)
         found = [{k: c[k] for k in CLIP_KEYS} for c in clips["list"]
                  if (c["to"] == "*" or c["to"] in wanted or c["from"] in wanted) and (since is None or c["seq"] > since)]
@@ -629,10 +642,12 @@ def clip_file(clip_id):
 
 
 def delete_clips():
-    with lock:
-        for c in clips["list"]:
-            remove_file(c["id"])
-        clips["list"] = []
+    with disk:
+        with lock:
+            gone = [c["id"] for c in clips["list"]]
+            clips["list"] = []
+        for i in gone:
+            remove_file(i)
         save_index()
 
 

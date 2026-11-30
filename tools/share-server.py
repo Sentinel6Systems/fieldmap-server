@@ -50,7 +50,6 @@ Settings in the environment (scripts/remote.sh reads them from .env):
 """
 import argparse
 import base64
-import contextlib
 import ipaddress
 import json
 import math
@@ -125,6 +124,10 @@ KEY = re.compile(r"[^\x00-\x1f\x7f]{1,40}")
 TURNING = set("‪‫‬‭‮⁦⁧⁨⁩")
 
 lock = threading.RLock()
+# Writing to the disk (an SD card may take a second) is done holding `disk`, never `lock`, which
+# every /state and /position needs. `disk` keeps the changes to markers and messages in order; it
+# is taken before `lock`, never inside it.
+disk = threading.Lock()
 on = False                      # the switch; read from SETTINGS when the service starts
 mesh = {}                       # the mesh radio channel, read from MESH (made when there is none)
 messages = {"seq": 0, "list": [], "delivered": {}}  # read from MESSAGES; see "Messages"
@@ -183,8 +186,9 @@ def set_enabled(value):
     """Off: every position is dropped at once and nothing is taken or given until it is on
     again. The shared markers stay on the disk."""
     global on
-    with lock:
+    with disk:
         write_private(SETTINGS, json.dumps({"enabled": bool(value)}).encode())
+    with lock:
         on = bool(value)
         if not on:
             positions.clear()
@@ -455,57 +459,49 @@ def load_markers():
             rev = floor = int(time.time())
 
 
-def save_markers():
-    write_private(MARKERS, json.dumps({"rev": rev, "floor": floor, "removed": removed,
-                                       "markers": {i: {"rev": m["rev"], "feature": m["feature"]} for i, m in markers.items()}}).encode())
-
-
-@contextlib.contextmanager
-def written():
-    """Around a change to the markers: it is written to the disk, and if that fails (a full
-    disk), taken back, so that no phone is told of a change the box would forget."""
+def save_markers(new_rev, new_floor, kept, gone):
+    """Writes the markers as they are to be, and only then makes them so (holding `lock` for that
+    alone): no device is told of a change the box would forget (a full disk), and no position
+    waits for the disk. Called holding `disk`, which every change to the markers holds."""
     global rev, floor
-    before = (rev, floor, dict(markers), list(removed))
     try:
-        yield
-        save_markers()
+        write_private(MARKERS, json.dumps({"rev": new_rev, "floor": new_floor, "removed": gone,
+                                           "markers": {i: {"rev": m["rev"], "feature": m["feature"]} for i, m in kept.items()}}).encode())
     except OSError as e:
-        rev, floor = before[:2]
-        markers.clear()
-        markers.update(before[2])
-        removed[:] = before[3]
         print("The shared markers could not be written: %s" % e, flush=True)
         raise Refused(507, "The server could not save the change. Its disk may be full.")
+    with lock:
+        rev, floor = new_rev, new_floor
+        markers.clear()
+        markers.update(kept)
+        removed[:] = gone
 
 
 def put_marker(feature):
     """Keeps a marker (the last one sent wins) and returns the new rev."""
-    global rev
     marker_id, size = feature["id"], len(json.dumps(feature))
-    with lock:
+    with disk:                          # only changes hold it: the markers stay as they are meanwhile
         if marker_id not in markers and len(markers) >= MAX_MARKERS:
             raise Refused(507, "The server cannot store more shared markers. Remove some markers first.")
         if sum(m["bytes"] for i, m in markers.items() if i != marker_id) + size > MAX_MARKER_BYTES:
             raise Refused(507, "The server cannot store more shared markers. Remove some markers first.")
-        with written():
-            rev += 1
-            markers[marker_id] = {"rev": rev, "feature": feature, "bytes": size}
-            removed[:] = [r for r in removed if r[0] != marker_id]
-        return rev
+        new = rev + 1
+        save_markers(new, floor, {**markers, marker_id: {"rev": new, "feature": feature, "bytes": size}},
+                     [r for r in removed if r[0] != marker_id])
+        return new
 
 
 def delete_marker(marker_id):
     """Removes a marker and returns the rev: a new one, or the same when it was not there."""
-    global rev, floor
-    with lock:
-        if marker_id in markers:
-            with written():
-                rev += 1
-                del markers[marker_id]
-                removed.append([marker_id, rev])
-                while len(removed) > MAX_REMOVED:
-                    floor = removed.pop(0)[1]
-        return rev
+    with disk:
+        if marker_id not in markers:
+            return rev
+        new, gone = rev + 1, list(removed) + [[marker_id, rev + 1]]
+        new_floor = floor
+        while len(gone) > MAX_REMOVED:
+            new_floor = gone.pop(0)[1]
+        save_markers(new, new_floor, {i: m for i, m in markers.items() if i != marker_id}, gone)
+        return new
 
 
 def state(since=None):
@@ -648,9 +644,11 @@ def load_messages():
         return messages
 
 
-def save_messages():
+def save_messages(data):
+    """Writes the messages as they are to be (`data`, taken holding `lock`); called holding
+    `disk`. The change is made to the messages only after this, holding `lock` for that alone."""
     try:
-        write_private(MESSAGES, json.dumps(messages).encode())
+        write_private(MESSAGES, data)
     except OSError as e:
         print("The messages could not be written: %s" % e, flush=True)
         raise Refused(507, "The server could not save the message. Its disk may be full.")
@@ -672,19 +670,23 @@ def fresh_messages():
 def post_message(message):
     """Keeps a message and returns its seq. The same message twice (it came over the mesh too, or
     was sent again after a lost answer) is kept once."""
-    with lock:
-        box = fresh_messages()
-        for m in box["list"]:
-            if m["id"] == message["id"]:
-                return m["seq"]
-        if message["id"] in box["delivered"]:
-            return box["seq"]
-        if len(box["list"]) >= MAX_MESSAGES:
-            raise Refused(507, "The server holds too many messages. Try again later.")
-        box["seq"] += 1
-        box["list"].append({**message, "seq": box["seq"], "at": time.time()})
-        save_messages()
-        return box["seq"]
+    with disk:
+        with lock:
+            box = fresh_messages()
+            for m in box["list"]:
+                if m["id"] == message["id"]:
+                    return m["seq"]
+            if message["id"] in box["delivered"]:
+                return box["seq"]
+            if len(box["list"]) >= MAX_MESSAGES:
+                raise Refused(507, "The server holds too many messages. Try again later.")
+            entry = {**message, "seq": box["seq"] + 1, "at": time.time()}
+            data = json.dumps({**box, "seq": entry["seq"], "list": box["list"] + [entry]}).encode()
+        save_messages(data)
+        with lock:
+            messages["seq"] = entry["seq"]
+            messages["list"].append(entry)
+        return entry["seq"]
 
 
 def messages_for(uids, since=None):
@@ -703,18 +705,24 @@ def messages_for(uids, since=None):
 
 def deliver(ids, by):
     """These messages reached device `by`: one to that device is done with, and its sender learns it."""
-    with lock:
-        box = fresh_messages()
-        done = [m for m in box["list"] if m["id"] in ids and m["to"] == by]
-        for m in done:
-            box["list"].remove(m)
-            box["delivered"][m["id"]] = {"from": m["from"], "at": time.time()}
-        # A message to everybody stays for the others; the server notes who has it.
-        seen = [m for m in box["list"] if m["id"] in ids and m["to"] == "*" and m["from"] != by and by not in box["seen"].get(m["id"], [])]
-        for m in seen:
-            box["seen"].setdefault(m["id"], []).append(by)
-        if done or seen:
-            save_messages()
+    with disk:
+        with lock:
+            box = fresh_messages()
+            done = {m["id"]: {"from": m["from"], "at": time.time()} for m in box["list"] if m["id"] in ids and m["to"] == by}
+            # A message to everybody stays for the others; the server notes who has it.
+            seen = [m["id"] for m in box["list"] if m["id"] in ids and m["to"] == "*" and m["from"] != by
+                    and by not in box["seen"].get(m["id"], [])]
+            if not done and not seen:
+                return
+            data = json.dumps({**box, "list": [m for m in box["list"] if m["id"] not in done],
+                               "delivered": {**box["delivered"], **done},
+                               "seen": {**box["seen"], **{i: box["seen"].get(i, []) + [by] for i in seen}}}).encode()
+        save_messages(data)
+        with lock:
+            messages["list"] = [m for m in messages["list"] if m["id"] not in done]
+            messages["delivered"].update(done)
+            for i in seen:
+                messages["seen"].setdefault(i, []).append(by)
 
 
 # ---------- the service ----------
