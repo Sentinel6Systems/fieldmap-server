@@ -165,14 +165,40 @@ world_file() {
     echo "world-z0-8${LANGUAGE:+-$LANGUAGE}.mbtiles"
 }
 
+# Where Planetiler keeps its node locations and multipolygon geometries (about 1.2 times the
+# size of the OSM file in all; the feature storage is on the drive in any case). In the heap
+# (ram) it reads them at memory speed; in memory-mapped files on the data drive (mmap) it reads
+# them as fast as the drive gives them, which on a hard disk is a crawl once the machine's
+# memory is used for other things: the ways of a 3 GB extract took 15 minutes with the files
+# cached and 54 without, with the CPUs idle. PLANETILER_STORAGE in .env: auto (the default),
+# ram or disk. auto: ram when the heap is at least twice what that data needs (the rest is
+# for the work itself), and the file is not a whole planet (the world layer: far too large);
+# never under BUILD_MEMORY (Pi mode), which keeps everything on the drive on purpose.
+# Arguments: MEMORY PLANETILER_ARGUMENT...  Prints ram or disk.
+planetiler_storage() {
+    local memory="$1" choice file="" arg need_mb
+    shift
+    choice="$(build_setting PLANETILER_STORAGE auto)"
+    case "$choice" in auto|ram|disk) ;; *) echo "Error: PLANETILER_STORAGE must be auto, ram or disk, not '$choice'." >&2; exit 1 ;; esac
+    if [ -n "$BUILD_MEMORY" ] || [ "$choice" = disk ]; then echo disk; return; fi
+    [ "$choice" = ram ] && { echo ram; return; }
+    for arg in "$@"; do
+        case "$arg" in --osm-path=*) file="$DATA_DIR${arg#--osm-path=/data}" ;; esac
+    done
+    if [ ! -f "$file" ] || [[ "$(basename "$file")" == planet* ]]; then echo disk; return; fi
+    need_mb=$(( $(stat -c %s "$file") / 1048576 * 14 / 10 + 1024 ))
+    if [ "$(size_mb "$memory")" -ge $(( need_mb * 2 )) ]; then echo ram; else echo disk; fi
+}
+
 # Run the Planetiler container: the data folder at /data, the Java heap MEMORY, but under a
 # memory cap (BUILD_MEMORY) at most two thirds of the cap: the rest is for Java itself and for
 # the memory-mapped working files. Under a cap, Planetiler keeps its node locations and other
 # working data in those files on the data drive (--storage, --nodemap-storage=mmap), not in
-# its heap: slower, but the RAM it needs no longer grows with the region.
+# its heap: slower, but the RAM it needs no longer grows with the region. Without a cap it
+# does the same when the heap has no room (planetiler_storage above).
 # Arguments: MEMORY [docker run options ...] -- [Planetiler arguments ...]
 planetiler() {
-    local memory="$1" docker_args=() storage=() code=0 cap
+    local memory="$1" docker_args=() storage=() code=0 cap where=""
     shift
     while [ $# -gt 0 ] && [ "$1" != -- ]; do docker_args+=("$1"); shift; done
     shift
@@ -180,8 +206,11 @@ planetiler() {
         cap=$(( $(size_mb "$BUILD_MEMORY") * 2 / 3 ))
         if [ "$(size_mb "$memory")" -gt "$cap" ]; then memory="${cap}m"; fi
         storage=(--storage=mmap --nodemap-type=sparsearray --nodemap-storage=mmap)
+    elif [ "$(planetiler_storage "$memory" "$@")" = ram ]; then
+        storage=(--storage=ram --nodemap-type=sparsearray --nodemap-storage=ram --multipolygon-geometry-storage=ram)
+        where=", node locations in the heap"
     fi
-    echo "Planetiler: Java heap $memory${BUILD_MEMORY:+, at most $BUILD_MEMORY of RAM in all, working data on disk}"
+    echo "Planetiler: Java heap $memory${BUILD_MEMORY:+, at most $BUILD_MEMORY of RAM in all, working data on disk}$where"
     docker run --rm "${BUILD_DOCKER_ARGS[@]}" \
         --user "$(id -u):$(id -g)" \
         -e JAVA_TOOL_OPTIONS="-Xmx$memory" \
@@ -231,6 +260,7 @@ build_basemap() {
         [ -n "${LANGUAGE:-}" ] && language=(--language "$LANGUAGE")
         "$REPO_DIR/scripts/build-world.sh" "${language[@]}"
     else
+        check_world_layer "$world"
         echo "World layer: reusing data/$world (delete it to rebuild)"
     fi
     run_planetiler "$osm" region-z9-14.mbtiles "$memory" --minzoom=9 "$@"
@@ -239,18 +269,39 @@ build_basemap() {
     rm -f "$DATA_DIR/region-z9-14.mbtiles"
 }
 
+# Stop at once, before the region is built, when the world layer file that a build is about to
+# reuse is not a whole one (tools/world-check.py). The file is left as it is: it may be a good
+# copy that is still being written, or the user's only one. Argument: FILE_NAME in data/
+check_world_layer() {
+    local why
+    if why="$(python3 "$REPO_DIR/tools/world-check.py" "$DATA_DIR/$1" 2>&1)"; then
+        return 0
+    fi
+    cat >&2 <<EOF
+Error: the world layer data/$1 cannot be used: $why.
+A region build merges it in as its zoom 0-8 and would fail at the very end, after the region
+is built. Either:
+  - copy a whole world layer to data/$1 (copy it under another name first and rename it
+    when the copy is done, so that a half copy is never taken for it), or
+  - delete data/$1: the next build makes a new one (it downloads the OpenStreetMap
+    planet, about 96 GB, and takes hours).
+EOF
+    exit 1
+}
+
 # Combine the world layer (zoom 0-8) and a region file (zoom 9 and up) into
 # one MBTiles file. Tiles are copied as they are, not re-encoded.
 # Arguments: WORLD_FILE REGION_FILE OUTPUT_FILE
 merge_world_tiles() {
     echo "Merging the world layer (zoom 0-8) with the region (zoom 9+) into $(basename "$3")"
     python3 - "$1" "$2" "$3" <<'PY'
-import json, os, shutil, sqlite3, sys
+import json, os, shutil, sqlite3, sys, urllib.parse
 world, region, out = sys.argv[1:]
 tmp = out + ".tmp"
 shutil.copyfile(region, tmp)
 db = sqlite3.connect(tmp)
-db.execute("ATTACH DATABASE ? AS w", (world,))
+# Read-only: a plain ATTACH makes an empty file where there is none, as one did (tools/world-check.py).
+db.execute("ATTACH DATABASE ? AS w", ("file:" + urllib.parse.quote(os.path.abspath(world)) + "?mode=ro",))
 names = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
 compact = {"tiles_shallow", "tiles_data"} <= names   # Planetiler's deduplicated layout
 rows = db.execute("SELECT zoom_level, tile_column, tile_row, tile_data FROM w.tiles WHERE zoom_level <= 8").fetchall()

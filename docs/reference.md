@@ -113,6 +113,16 @@ or its other services are killed:
 - The processes are replaced after a few jobs each. If one is killed all the same, the step carries on with half as
   many and runs the lost jobs again (`a worker process was killed … carrying on with 7 processes`); with one process
   left it stops with an error.
+- Planetiler's node locations and multipolygon geometries (about 1.2 times the size of the OpenStreetMap file) stay in
+  its Java heap when the heap is at least twice that, and on the data drive (memory-mapped files) when it is not; in Pi
+  mode always on the drive. On a hard disk the drive route is slow once other programs use the memory: the ways of a
+  3 GB extract took 15 minutes with the files cached and 54 without. `PLANETILER_STORAGE=ram` or `disk` in `.env`
+  chooses. The log line says which: `Planetiler: Java heap 14g, node locations in the heap`. The feature storage and
+  the output are on the drive in any case.
+- A world layer that is reused (`data/world-z0-8*.mbtiles`) is checked before the region is built (`tools/world-check.py`):
+  real MBTiles file, finished (`maxzoom` in its metadata), tiles at zoom 0 and 8. A file that fails stops the build
+  at once with the reason and what to do, and is left as it is. The merge opens it read-only, so it can no longer
+  leave an empty file where there was none.
 - Elevation tiles from the 10 m USGS data: the zooms below the highest are read through the elevation files' own
   overviews, not at full resolution (the mosaic of USGS tiles over Copernicus cells shows GDAL no overviews).
 
@@ -577,6 +587,7 @@ country on top of the world layer; its comments list sizes). A region file sets 
 | `HILLSHADE_MAXZOOM` | Highest zoom of `hillshade.mbtiles` (default 12; 14 with `DEM_SOURCE="usgs"`) |
 | `ELEVATION_MAXZOOM` | Highest zoom of `elevation.mbtiles`: 12 (default, about 30 m) or 11 (about 60 m, a quarter of the size); 13 by default with `DEM_SOURCE="usgs"` |
 | `PLANETILER_MEMORY` | Java heap for Planetiler (default `8g`) |
+| `PLANETILER_STORAGE` | Where Planetiler keeps its node locations: `auto` (default: in the heap when the heap is at least twice what they need), `ram` or `disk` (memory-mapped files on the data drive) |
 | `WORLD` | `yes`: the whole world at zoom 0-8, the region from zoom 9 (same as `--world`) |
 | `LANGUAGE` | Keep labels in one language only (same as `--language`) |
 | `US_STATES` | Two-letter state codes for `build-usdata.sh` (default: the US states in `GEOFABRIK_AREAS`) |

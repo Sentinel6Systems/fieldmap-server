@@ -2,6 +2,16 @@
 
 ## Since v1.0.0
 
+- **A world layer that is not whole is found before the region is built.** A build reused any non-empty
+  `data/world-z0-8*.mbtiles`, and a file that held nothing (an empty database of 4096 bytes) failed the build at the
+  very end, after the base map had taken an hour. Now the file is checked first (real MBTiles, finished, tiles at
+  zoom 0 and 8) and the build stops at once with the reason, leaving the file alone. The merge also opens the world
+  layer read-only, which a plain `ATTACH` did not: it made an empty file when there was none.
+- **Planetiler keeps its node locations in memory when the heap has room.** They were always in memory-mapped files
+  on the data drive, which on a hard disk made the OpenStreetMap ways take 54 minutes instead of 15 when the machine
+  had used its memory for other things. With a heap at least twice what they need (about 1.2 times the extract's
+  size) they now stay in the heap. `PLANETILER_STORAGE=disk` in `.env` brings the old way back; Pi mode and the
+  world layer keep the drive.
 - **Builds keep within the machine's memory.** On a 16-CPU PC with 28 GB a build with the 10 m USGS data ran the
   machine out of memory in the elevation step: processes were killed (the desktop with them) and the build then
   waited for ever. Now: every build container has a ceiling (85 % of the RAM when `BUILD_MEMORY` is not set); the
