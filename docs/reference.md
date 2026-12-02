@@ -82,7 +82,7 @@ On a machine with less than 8 GB of RAM it builds in Pi mode (see [Builds on a R
 | `ADMIN_PORT=<port>` | A port of its own, for a machine with no web front |
 | `ADMIN_HOST=127.0.0.1` | Keep that port to the machine itself |
 | `PI_MODE=yes` / `no` | Pi mode on or off; without it, on below 8 GB of RAM |
-| `BUILD_MEMORY=3072m` | The most RAM a build may use; 3072m (3.0 GB) in Pi mode, no cap otherwise |
+| `BUILD_MEMORY=3072m` | The most RAM a build may use; 3072m (3.0 GB) in Pi mode, otherwise 85 % of the machine's RAM (see [Memory of a build](#memory-of-a-build)) |
 | `BUILD_RESERVE_GB=5` | Storage a build leaves free; 5 GB in Pi mode, 0 otherwise |
 | `FIELDMAP_PAUSE_UNITS="..."` | Services a build stops to free RAM and starts again afterwards |
 | `FIELDMAP_BUILD_USER=<user>` | `install-nginx.sh` only: the user the service runs as (default: the data folder's owner) |
@@ -96,6 +96,28 @@ map covers the place, else the browser loads OpenStreetMap's standard tiles (`ti
 Internet, which shows OpenStreetMap's servers the place looked at. Offline, those tiles are not there.
 `tools/make-admin-regions.py` (run in the tool container) rewrites `admin/regions.json`,
 `admin/land.json` and `admin/places.json` to pick up new extracts and current download sizes.
+
+## Memory of a build
+
+A build never takes more than a set share of the machine's RAM, so that the machine does not swap until its desktop
+or its other services are killed:
+
+- Every build container runs with `docker run --memory … --memory-swap …`: `BUILD_MEMORY` when it is set (Pi mode,
+  or `.env`), else 85 % of the machine's RAM. One container runs at a time. A step that needs more is stopped, and
+  the log says it ran out of memory.
+- The terrain steps (contours, hillshade, the 1 m detail area, elevation) work in several processes, one per CPU less
+  one. When a step starts it looks at the memory that is free at that moment (`MemAvailable`) and plans with three
+  quarters of it, or of the cap if that is less: as many processes as fit, and a read cache (GDAL's) of 64 to 512 MB
+  for each, in place of GDAL's default of 5 % of the RAM in every process. The log line of the step says so:
+  `15 processes, 512 MB read cache each`, or `6 processes (not 15: the free memory is for 6), …`.
+- The processes are replaced after a few jobs each. If one is killed all the same, the step carries on with half as
+  many and runs the lost jobs again (`a worker process was killed … carrying on with 7 processes`); with one process
+  left it stops with an error.
+- Elevation tiles from the 10 m USGS data: the zooms below the highest are read through the elevation files' own
+  overviews, not at full resolution (the mosaic of USGS tiles over Copernicus cells shows GDAL no overviews).
+
+The logic is `tools/buildmem.py` (tests: `python3 -m unittest tools/test_buildmem.py tools/test_tilewriter.py`, the
+second needs GDAL's Python bindings). To free RAM for a build, `FIELDMAP_PAUSE_UNITS` stops services while it runs.
 
 ## Builds on a Raspberry Pi
 

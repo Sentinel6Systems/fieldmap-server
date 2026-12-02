@@ -49,6 +49,12 @@ fi
 #     step) and the world layer (the whole planet) are refused;
 #   - a build leaves BUILD_RESERVE_GB (default 5) of the drive free.
 # BUILD_MEMORY also caps a build on a larger machine, when set there.
+#
+# With no BUILD_MEMORY a build still has a ceiling, BUILD_CEILING: 85 % of the machine's RAM, swap
+# included. A step that would need more is stopped with an error, instead of making the machine
+# swap until its desktop or its other services are killed. Nothing else follows from the
+# ceiling (Planetiler keeps its heap). Under either, the tools' worker processes share what is
+# free when a step starts (tools/buildmem.py).
 FIELDMAP_PI="$(build_setting PI_MODE auto)"
 case "$FIELDMAP_PI" in
     yes|no) ;;
@@ -66,8 +72,12 @@ else
     BUILD_MEMORY="$(build_setting BUILD_MEMORY "")"
     BUILD_RESERVE_GB="$(build_setting BUILD_RESERVE_GB 0)"
 fi
+BUILD_CEILING=""
+if [ -z "$BUILD_MEMORY" ]; then
+    BUILD_CEILING="$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) * 85 / 100 / 1024 ))m"
+fi
 # The containers a build starts read these from the environment (reexec_in_tools passes them on).
-export FIELDMAP_PI BUILD_MEMORY BUILD_RESERVE_GB
+export FIELDMAP_PI BUILD_MEMORY BUILD_CEILING BUILD_RESERVE_GB
 
 # A size such as 3g, 3072m or 3G in whole MB; nothing for none. Argument: SIZE
 size_mb() {
@@ -108,12 +118,10 @@ BUILD_LABEL="fieldmap-build"
 # they need it, so the maps stay usable during a build of hours or days. Docker's default
 # weight is 1024; BUILD_CPU_SHARES=1024 gives a build the same weight as everything else.
 BUILD_DOCKER_ARGS=(--label "$BUILD_LABEL" --cpu-shares "${BUILD_CPU_SHARES:-128}")
-# The memory cap (BUILD_MEMORY, Pi mode): swap included, so that a build that needs more stops
-# with an error instead of making the whole machine swap. Only one build container runs at a
-# time, so this is the cap of the whole build.
-if [ -n "$BUILD_MEMORY" ]; then
-    BUILD_DOCKER_ARGS+=(--memory "$BUILD_MEMORY" --memory-swap "$BUILD_MEMORY")
-fi
+# The memory cap (BUILD_MEMORY, Pi mode; else BUILD_CEILING): swap included, so that a build
+# that needs more stops with an error instead of making the whole machine swap. Only one build
+# container runs at a time, so this is the cap of the whole build.
+BUILD_DOCKER_ARGS+=(--memory "${BUILD_MEMORY:-$BUILD_CEILING}" --memory-swap "${BUILD_MEMORY:-$BUILD_CEILING}")
 # Docker set up without a network of its own (pi/docker/daemon.json, install-nginx.sh): the build
 # containers use the machine's network (the tool container downloads).
 if [ -z "${IN_TOOLS:-}" ] && ! docker network inspect bridge >/dev/null 2>&1; then
@@ -127,8 +135,9 @@ memory_hint() {
     [ "$1" -eq 137 ] || return 0
     cat >&2 <<EOF
 
-$2 ran out of memory: it needed more than the ${BUILD_MEMORY:-available} RAM it may use.
-Build a smaller region, or fewer regions at a time.
+$2 ran out of memory: it needed more than the ${BUILD_MEMORY:-$BUILD_CEILING} of RAM it may use
+(BUILD_MEMORY in .env; without it, 85 % of this machine's RAM).
+Close other programs, or build a smaller region, or fewer regions at a time.
 EOF
 }
 
@@ -559,7 +568,7 @@ reexec_in_tools() {
         --user "$(id -u):$(id -g)" \
         -e HOME=/tmp \
         -e IN_TOOLS=1 \
-        -e FIELDMAP_DATA=/work/data -e PI_MODE="$FIELDMAP_PI" -e BUILD_MEMORY -e BUILD_RESERVE_GB "${gdal[@]}" \
+        -e FIELDMAP_DATA=/work/data -e PI_MODE="$FIELDMAP_PI" -e BUILD_MEMORY -e BUILD_CEILING -e BUILD_RESERVE_GB "${gdal[@]}" \
         -e FIELDMAP_STAGE \
         -e OSM_MAX_AGE_DAYS -e OSM_REFRESH -e OSM_REFRESH_DAYS \
         -e ELEVATION_MAXZOOM -e ELEVATION_ENCODING -e ELEVATION_FORMAT \

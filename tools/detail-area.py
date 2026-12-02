@@ -22,7 +22,6 @@ read again in later runs.
 import argparse
 import json
 import math
-import multiprocessing as mp
 import os
 import re
 import sys
@@ -127,8 +126,10 @@ def check(a):
         return
     print(f"Checking {len(todo)} elevation tiles that were not read through yet", file=sys.stderr, flush=True)
     t0 = time.time()
-    with mp.Pool(min(os.cpu_count() or 1, 8)) as pool, open(a.record, "a") as rec:
-        for i, (path, ok) in enumerate(pool.imap_unordered(readable, todo), 1):
+    # Each process reads a tile through in pieces of up to about 350 MB.
+    count, cache = tilewriter.workers(min(os.cpu_count() or 1, 8), 600)
+    with open(a.record, "a") as rec:
+        for i, (path, ok) in enumerate(tilewriter.run(readable, todo, count, cache), 1):
             if ok:
                 rec.write(sig(path) + "\n")
                 rec.flush()

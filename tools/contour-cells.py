@@ -36,7 +36,6 @@ multiples of the interval.
 """
 import argparse
 import math
-import multiprocessing as mp
 import os
 import sys
 import time
@@ -45,6 +44,8 @@ import uuid
 import numpy as np
 from osgeo import gdal, ogr, osr
 
+import buildmem
+import tilewriter
 from tilewriter import box, cell_name, cell_origin, layer_mask, read_outline, usgs_name
 
 gdal.UseExceptions()
@@ -53,6 +54,8 @@ ogr.UseExceptions()
 NODATA = -32768.0
 UNITS = {"ft": {"minor": 40, "major": 200, "attr": "elev_ft", "scale": 3.28084, "type": "integer"},
          "m":  {"minor": 20, "major": 100, "attr": "elev_m", "scale": 1.0, "type": "float"}}
+
+PIECE_MB = 800                       # MB for a process's work on one piece besides GDAL's read cache (buildmem.plan): an estimate
 
 _cfg = {}
 
@@ -331,15 +334,16 @@ def main():
         sys.exit("Error: no elevation data for this outline (every cell is open sea).")
     done_file = lambda j: os.path.join(a.out_dir, short_name(j[1]) + ("" if j[2] is None else BLOCKS[j[2]]) + ".done")
     todo = [j for j in jobs if not os.path.exists(done_file(j))]
+    count, cache = tilewriter.workers(a.jobs, PIECE_MB)
     print(f"  {cells} cells with elevation data{f' ({usgs} from USGS tiles, in 9 blocks each)' if usgs else ''}: "
-          f"{len(jobs) - len(todo)} of {len(jobs)} pieces already done, {len(todo)} to do, {a.jobs} processes", flush=True)
+          f"{len(jobs) - len(todo)} of {len(jobs)} pieces already done, {len(todo)} to do, "
+          f"{buildmem.said(a.jobs, count, cache)}", flush=True)
     t0, done, lines = time.time(), 0, 0
-    with mp.Pool(a.jobs) as pool:
-        for _name, major, minor in pool.imap_unordered(contour_cell, todo):
-            done += 1
-            lines += major + minor
-            if done % 20 == 0 or done == len(todo):
-                print(f"  {done}/{len(todo)} pieces, {lines:,} lines, {time.time() - t0:.0f} s", flush=True)
+    for _name, major, minor in tilewriter.run(contour_cell, todo, count, cache):
+        done += 1
+        lines += major + minor
+        if done % 20 == 0 or done == len(todo):
+            print(f"  {done}/{len(todo)} pieces, {lines:,} lines, {time.time() - t0:.0f} s", flush=True)
 
 
 if __name__ == "__main__":

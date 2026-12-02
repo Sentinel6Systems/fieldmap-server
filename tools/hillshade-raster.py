@@ -21,17 +21,18 @@ rasters that touch it; where several have data, the one listed last shows.
 """
 import argparse
 import math
-import multiprocessing as mp
 import time
 
 import numpy as np
 from osgeo import gdal, osr
 
+import buildmem
 import tilewriter
 
 gdal.UseExceptions()
 
 CHUNK = 4096                         # a multiple of the GeoTIFF block size
+CHUNK_MB = 600                       # MB for a process's work on one chunk besides GDAL's read cache (buildmem.plan): an estimate
 NODATA = -32768.0
 
 _cfg = {}
@@ -114,17 +115,17 @@ def main():
             le, ls = lonlat(a.xmin + (xoff + w + 1) * a.res, a.ymax - (yoff + h + 1) * a.res)
             if outline.Intersects(tilewriter.box(lw, ls, le, ln)):
                 jobs.append((xoff, yoff, w, h))
+    count, cache = tilewriter.workers(a.jobs, CHUNK_MB)
     print(f"  {xs:,} x {ys:,} pixels, {len(jobs)} chunks of up to {CHUNK} x {CHUNK} touch the outline, "
-          f"{a.jobs} processes", flush=True)
+          f"{buildmem.said(a.jobs, count, cache)}", flush=True)
     t0, done, written = time.time(), 0, 0
-    with mp.Pool(a.jobs) as pool:
-        for res in pool.imap_unordered(shade, jobs):
-            done += 1
-            if res is not None:
-                band.WriteArray(res[2], res[0], res[1])
-                written += 1
-            if done % 20 == 0 or done == len(jobs):
-                print(f"  {done}/{len(jobs)} chunks, {written} with data, {time.time() - t0:.0f} s", flush=True)
+    for res in tilewriter.run(shade, jobs, count, cache):
+        done += 1
+        if res is not None:
+            band.WriteArray(res[2], res[0], res[1])
+            written += 1
+        if done % 20 == 0 or done == len(jobs):
+            print(f"  {done}/{len(jobs)} chunks, {written} with data, {time.time() - t0:.0f} s", flush=True)
     out.FlushCache()
 
 

@@ -2,6 +2,14 @@
 
 ## Since v1.0.0
 
+- **Builds keep within the machine's memory.** On a 16-CPU PC with 28 GB a build with the 10 m USGS data ran the
+  machine out of memory in the elevation step: processes were killed (the desktop with them) and the build then
+  waited for ever. Now: every build container has a ceiling (85 % of the RAM when `BUILD_MEMORY` is not set); the
+  terrain steps plan their processes and each one's read cache from the memory that is free when they start; a
+  killed process no longer hangs the step, which carries on with fewer; and the elevation step reads the low zooms
+  through the files' overviews, where it read all of the 10 m data at full resolution for every zoom. See "Memory of
+  a build" in `docs/reference.md`.
+
 - **Fewer message requests.** `GET /mapshare/state` carries `messageSeq`, the `seq` of `GET /mapshare/messages`,
   which now also moves when a message is delivered: the app asks for its messages only when it moved.
 

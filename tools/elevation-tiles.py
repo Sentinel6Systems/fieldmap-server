@@ -11,7 +11,8 @@ DEM (and the outline, if given) and has data is written, 256 px, Web Mercator, f
 minzoom to maxzoom. Each block of tiles is warped straight from the DEM: at maxzoom each
 pixel is the DEM's bilinear value at the pixel centre (no smoothing, so summits and ridge
 lines keep their height), below it the average of the source pixels (GDAL reads the
-source's own overviews there); no zoom is built from another one.
+source's own overviews there; a mosaic that shows none is read reduced first, see
+tilewriter.reduced); no zoom is built from another one.
 
 Heights are lossless to within the encoding's step:
   terrarium: h = R * 256 + G + B / 256 - 32768      (step 1/256 m; rounded to --step)
@@ -47,6 +48,8 @@ a = ap.parse_args()
 
 
 def warp(src, z, bounds, w, h):
+    if z < a.maxzoom and not tilewriter.has_overviews(src):
+        src = tilewriter.reduced(src, bounds, w, h) or src
     ds = gdal.Warp("", src, format="MEM", dstSRS="EPSG:3857", outputBounds=bounds, width=w, height=h,
                    resampleAlg="bilinear" if z == a.maxzoom else "average", dstNodata=NODATA, multithread=False,
                    # XSCALE/YSCALE=1: sample the DEM at the pixel centre instead of widening the

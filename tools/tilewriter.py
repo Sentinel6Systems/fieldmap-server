@@ -6,10 +6,12 @@ parallel, and the tiles are written into one MBTiles file. Blocks that miss the 
 not warped; with mask=True the outline is also rasterised into each block (pixel centres
 inside it are valid), so the sources need not be masked and can keep their overviews.
 Tiles with no valid pixel are not written.
+
+The processes, and the memory they may use together, are tools/buildmem.py's: workers() and run()
+here add GDAL's part (each process's read cache).
 """
 import json
 import math
-import multiprocessing as mp
 import os
 import re
 import sqlite3
@@ -19,6 +21,8 @@ import uuid
 import numpy as np
 from osgeo import gdal, ogr, osr
 
+import buildmem
+
 gdal.UseExceptions()
 ogr.UseExceptions()
 
@@ -26,9 +30,73 @@ ORIGIN = 20037508.342789244          # half the Web Mercator world width, metres
 TILE = 256
 BLOCK = 8                            # tiles per side warped in one go
 MAX_LAT = 85.0511
+# MB a process needs for its work besides GDAL's read cache (buildmem.plan), with room to spare.
+# Measured on a made-up mosaic of two resolutions: a process stays under 300 for a block of 8 x 8 tiles.
+BLOCK_MB = 400
 
 _cfg = {}
 _mask = {}
+_open = {}
+
+
+def workers(wanted, need_mb):
+    """(processes, MB of read cache each) for a tool that would like `wanted` processes, each
+    needing `need_mb` besides the cache (buildmem.plan). This process gets the same cache."""
+    jobs, cache = buildmem.plan(wanted, need_mb)
+    _set_cache(cache)
+    return jobs, cache
+
+
+def _set_cache(mb):
+    gdal.SetCacheMax(mb << 20)       # GDAL's default is 5 % of the machine's RAM, in every process
+
+
+def run(fn, job_list, jobs, cache):
+    """fn(job) for every job in `jobs` processes, results as they come (buildmem.run)."""
+    return buildmem.run(fn, job_list, jobs, init=_set_cache, initargs=(cache,))
+
+
+def source(path):
+    """A raster, opened once in each process."""
+    if path not in _open:
+        _open[path] = gdal.Open(path)
+    return _open[path]
+
+
+def has_overviews(path):
+    return source(path).GetRasterBand(1).GetOverviewCount() > 0
+
+
+def reduced(path, bounds, w, h):
+    """The part of a lon/lat raster under a Web Mercator block of w x h pixels, as a raster in
+    memory at twice the block's resolution (the average of the raster's pixels), or None when
+    the raster is less than twice as fine as that (nothing to gain), is not in lon/lat, or
+    misses the block.
+
+    For a mosaic that shows no overviews of its own (a VRT of files of two resolutions: the
+    USGS tiles over the Copernicus cells): the warper would read every pixel under the block
+    at full resolution, at a low zoom the whole mosaic. A reduced read goes to each file of the
+    mosaic, which answers it from its own overviews."""
+    ds = source(path)
+    gt, srs = ds.GetGeoTransform(), ds.GetSpatialRef()
+    if gt[2] or gt[4] or (srs is not None and srs.IsProjected()):
+        return None
+    lon = lambda x: x / ORIGIN * 180
+    lat = lambda y: math.degrees(math.atan(math.sinh(y / ORIGIN * math.pi)))
+    west, south, east, north = lon(bounds[0]), lat(bounds[1]), lon(bounds[2]), lat(bounds[3])
+    # A block pixel in degrees: as wide as high in Web Mercator, so the less high in latitude
+    # the further from the equator; the finest in the block counts.
+    step_x = (east - west) / w / 2
+    step_y = step_x * min(math.cos(math.radians(south)), math.cos(math.radians(north)))
+    if step_x < 2 * gt[1] or step_y < 2 * -gt[5]:
+        return None
+    # Two pixels more on each side for the warper's edge, inside what the raster has.
+    west, east = max(gt[0], west - 2 * step_x), min(gt[0] + ds.RasterXSize * gt[1], east + 2 * step_x)
+    south, north = max(gt[3] + ds.RasterYSize * gt[5], south - 2 * step_y), min(gt[3], north + 2 * step_y)
+    if east - west < step_x or north - south < step_y:
+        return None
+    return gdal.Translate("", ds, format="MEM", projWin=[west, north, east, south], xRes=step_x, yRes=step_y,
+                          resampleAlg="average")
 
 
 def source_bbox(path):
@@ -196,16 +264,18 @@ def write(out, sources, outline_path, minzoom, maxzoom, warp, encode, meta, jobs
     CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB);
     CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row);
     """)
-    print(f"  {len(job_list)} blocks of up to {BLOCK} x {BLOCK} tiles, zoom {minzoom}-{maxzoom}, {jobs} processes", flush=True)
+    wanted = jobs
+    jobs, cache = workers(wanted, BLOCK_MB)
+    print(f"  {len(job_list)} blocks of up to {BLOCK} x {BLOCK} tiles, zoom {minzoom}-{maxzoom}, "
+          f"{buildmem.said(wanted, jobs, cache)}", flush=True)
     t0, done, tiles = time.time(), 0, 0
-    with mp.Pool(jobs) as pool:
-        for rows in pool.imap_unordered(_block, job_list):
-            db.executemany("INSERT INTO tiles VALUES (?, ?, ?, ?)", rows)
-            done += 1
-            tiles += len(rows)
-            if done % 50 == 0 or done == len(job_list):
-                db.commit()
-                print(f"  {done}/{len(job_list)} blocks, {tiles:,} tiles, {time.time() - t0:.0f} s", flush=True)
+    for rows in run(_block, job_list, jobs, cache):
+        db.executemany("INSERT INTO tiles VALUES (?, ?, ?, ?)", rows)
+        done += 1
+        tiles += len(rows)
+        if done % 50 == 0 or done == len(job_list):
+            db.commit()
+            print(f"  {done}/{len(job_list)} blocks, {tiles:,} tiles, {time.time() - t0:.0f} s", flush=True)
     if outline is not None:
         w, e, s, n = outline.GetEnvelope()
     else:
