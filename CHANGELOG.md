@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **The map follows six more things of the app.** *Coordinate Format* (Settings in the Markers tab: MGRS, UTM,
+  Decimal Degrees, Degrees Minutes Seconds) sets how every position on screen is written, kept in the browser;
+  printed sheets stay MGRS. A route's row has *Legs* (distance and magnetic and grid bearing of each leg) and its
+  *Start* and *End*, and a *Reverse Route* button that saves and syncs like any edit. *Leg Distances on Map* is a
+  switch of its own in Layers › Routes. Terrain areas have *Overlay Opacity* (0 to 50 %) and a line under the
+  result naming the *Elevation Data* it came from.
 - **A world layer that is not whole is found before the region is built.** A build reused any non-empty
   `data/world-z0-8*.mbtiles`, and a file that held nothing (an empty database of 4096 bytes) failed the build at the
   very end, after the base map had taken an hour. Now the file is checked first (real MBTiles, finished, tiles at

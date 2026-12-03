@@ -136,6 +136,8 @@ The panel beside the map has these tabs:
 - **Layers**: **Map Style** (for example a light map for the day or a dark one for the night), the **Shared**
   switches **Device Locations** and **Shared Markers**, and **Map Features**, which switches parts of the map on or
   off (woodland, roads, contour lines, grid lines and so on). **Show All Layers** switches everything back on.
+  **Routes** has **Leg Distances on Map**, which puts each leg's distance as a label along its route (on screen only;
+  it is on at first).
   Changes apply on screen and on paper. **MGRS Grid Lines** draws the grid on the map too: 100 km, 10 km, 1 km or
   100 m lines as you zoom in. Each line's digits are at the top and left edges of the map, and the 100 km
   square's name (such as 13S DC) stays in view at every zoom; zoomed far out, it shows the grid zones (such as 13S).
@@ -230,7 +232,9 @@ them: choose one, and the next drag on that spot moves the one you chose.
 
 Each item has a row in its group: its color and kind (press it for another color), its name, **Show on Map**, a
 delete button, **Group** (to move it to another group) and **Share with All Devices**. Under **Settings**, **Units**
-switches between feet and miles or meters and kilometers, **Color for New Items** sets the color of what you add
+switches between feet and miles or meters and kilometers, **Coordinate Format** sets how the map writes positions on
+screen (**MGRS**, **UTM**, **Decimal Degrees (DD)** or **Degrees Minutes Seconds (DMS)**; this browser keeps the
+choice, and printed sheets always use MGRS), **Color for New Items** sets the color of what you add
 next, and **Show Measurements** puts lengths and areas on the map. **Clear All** deletes every item in
 every group, after a warning; shared ones are removed from all devices too.
 
@@ -264,6 +268,15 @@ A route is a line through up to 30 points, along roads and trails or straight be
 2. To finish, tap the last point again, press Enter, or press **Finish Route**. The route is named R1, R2, and so on.
 3. In the route's row, choose the **Route Type** (**Driving**, **Walking**, **Bicycle** or **Straight Line**) and
    the **Speed** used for the time estimate. **Route Options** has more choices (see [Route options](#route-options)).
+
+**Legs, Start and End:** a route's row has **Legs**, with the distance and the bearing of each leg
+(for example `1 → 2   0.46 mi · 045°M · 040°G`: magnetic and grid, from one point to the next), then the
+route's **Start** and **End** in the chosen **Coordinate Format**. The distance is along the road where the leg
+follows one, as drawn. Press **Legs** to open the list.
+
+**Reverse a route:** press **Reverse Route** in its row. The last point becomes the first, and the legs are worked
+out again from the new start (a one-way road can make the way back different). A shared route is reversed on all
+devices.
 
 **Edit a route:** press **Edit Route** in its row.
 
@@ -373,6 +386,11 @@ runs in the browser, with no internet.
      **Radius**, up to 25 km.
    - Radio Coverage: the frequency (presets for MURS, 2 m and 70 cm amateur, GMRS/FRS and 915 MHz LoRa, or any
      value), **Antenna Height A** and **Antenna Height B**, and **Radius**.
+   - **Overlay Opacity** (Area Coverage): how strongly the colors lie on the map, 0 to 50 % (45 % at first). It
+     changes at once and nothing is worked out again; the printed sheet is as before.
+
+Under the result, **Elevation Data** names the data it was worked out from (for example USGS 3DEP or Copernicus
+GLO-30), with its date and when the server's tiles were built.
 
 For radio, each place is shown as clear, marginal, behind one ridge, or blocked. Open **Link Budget**, enter the
 transmit power, antenna gains, cable loss and receiver sensitivity, and tick **Color by Link Margin** to color the

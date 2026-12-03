@@ -65,6 +65,11 @@
       <button id="add-me" class="secondary" type="button" title="Tap the map where you are. Your location is shared with all devices." hidden>Set My Location</button>
     </div>
 
+    <div class="live-layers">
+      <h2>Routes</h2>
+      <div id="route-switches"></div>
+    </div>
+
     <details id="layers" class="layers">
       <summary><h2>Map Features</h2><span id="layers-summary" class="hint"></span></summary>
       <div id="layer-controls"></div>
@@ -107,6 +112,9 @@
         <option value="imperial">Imperial (ft, mi, acres)</option>
         <option value="metric">Metric (m, km, ha)</option>
       </select>
+    </label>
+    <label class="inline">Coordinate Format
+      <select id="coord-format"></select>
     </label>
     <div class="hint">Color for New Items</div>
     <div id="new-color"></div>

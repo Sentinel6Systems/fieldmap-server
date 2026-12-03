@@ -149,7 +149,8 @@
     <ul>
       <li><b>Layers</b>: <b>Map Style</b> (for example a light map for the day and a dark one for the night), the
         <b>Device Locations</b> and <b>Shared Markers</b> switches (grayed out while location sharing is disabled on
-        the server), and <b>Map Features</b>, which shows or hides
+        the server), <b>Routes</b> with <b>Leg Distances on Map</b> (each leg's distance as a label along its route,
+        on screen only), and <b>Map Features</b>, which shows or hides
         parts of the map such as contour lines or buildings. <b>Show All Layers</b> shows everything again.</li>
         While location sharing is on, <b>Set My Location</b> is under the switches.</li>
       <li><b>Markers</b>: <b>Add</b> puts markers, arrows, routes and shapes on the map, and the groups keep
@@ -223,7 +224,9 @@
       from, and the next drag there moves the one you chose.</p>
     <p>Drag an item to move it. Each item has a row in its group with its color, name, <b>Show on Map</b>, a
       delete button, <b>Group</b> (to move it) and <b>Share with All Devices</b>. Under <b>Settings</b>,
-      <b>Units</b> switches between feet and miles or meters and kilometers, and <b>Show Measurements</b> puts
+      <b>Units</b> switches between feet and miles or meters and kilometers, <b>Coordinate Format</b> sets how the map
+      writes positions on screen (<b>MGRS</b>, <b>UTM</b>, <b>Decimal Degrees (DD)</b> or <b>Degrees Minutes Seconds
+      (DMS)</b>; this browser keeps the choice, and printed sheets always use MGRS), and <b>Show Measurements</b> puts
       lengths and areas on the map. <b>Clear All</b> deletes every item in every group, after a warning; shared ones are removed from all
       devices too.</p>
     <h3>Groups</h3>
@@ -252,6 +255,12 @@
         <b>Straight Line</b>) and the <b>Speed</b> for the time estimate. <b>Route Options</b> has more choices (see
         <a href="#route-options">Route options</a>).</li>
     </ol>
+    <p><b>Legs, Start and End:</b> a route's row has <b>Legs</b>, with the distance and the bearing of each leg
+      (magnetic and grid, from one point to the next), then the route's <b>Start</b> and <b>End</b> in the chosen
+      <b>Coordinate Format</b>. Press <b>Legs</b> to open the list.</p>
+    <p><b>Reverse a route:</b> press <b>Reverse Route</b> in its row. The last point becomes the first, and the legs
+      are worked out again from the new start (a one-way road can make the way back different). A shared route is
+      reversed on all devices.</p>
     <p><b>Edit a route:</b> press <b>Edit Route</b> in its row.</p>
     <ul>
       <li><b>Move a point:</b> drag it. A dashed line follows the pointer; the route is worked out again when you let
@@ -358,6 +367,8 @@
       <li>Set the heights and the <b>Radius</b>: <b>Observer Height (AGL)</b> and <b>Target Height (AGL)</b> for a
         viewshed; the frequency and <b>Antenna Height A</b> and <b>B</b> for radio.</li>
     </ol>
+    <p><b>Overlay Opacity</b> sets how strongly the colors lie on the map, 0 to 50 %. Under the result, <b>Elevation
+      Data</b> names the data it was worked out from.</p>
     <p>For radio, open <b>Link Budget</b> and tick <b>Color by Link Margin</b> to color the map by how much signal is
       to spare. The result prints with the map. Tick <b>Include Profile Page</b> to print the point-to-point
       profile on its own page.</p>

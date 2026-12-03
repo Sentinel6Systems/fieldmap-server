@@ -5,6 +5,7 @@ import { renderSheet, atlasCells } from "./render.js";
 import { layout, footprintMeters, SCALES, PAPERS, ATLAS_GRIDS } from "./layout.js";
 import { zoomForScale, viewportBounds, inverse, fmtDistance, fmtBearing, project, unproject } from "./geo.js";
 import { toMGRS } from "./utm.js";
+import { coordText, setCoordFormat, coordFormat, FORMATS } from "./coords.js";
 import { gridFC, metresPerPixel } from "./grid.js";
 import { arrowInfo as arrowInfoFor } from "./features.js";
 import { PALETTE, swatchRow } from "./palette.js";
@@ -153,6 +154,8 @@ $("dpi").value = state.dpi;
 $("title").value = state.title;
 $("list-page").checked = !!state.listPage;
 $("units").value = state.units;
+for (const [key, name] of FORMATS) $("coord-format").add(new Option(name, key));
+$("coord-format").value = coordFormat();
 $("shape-measure").checked = state.shapeMeasure !== false;
 
 function saveSettings() { localStorage.setItem(LS.settings, JSON.stringify(state)); }
@@ -322,6 +325,10 @@ map.on("load", () => {
     layout: { "symbol-placement": "line", "symbol-spacing": 70, "icon-image": CHEVRON, "icon-allow-overlap": true, "icon-ignore-placement": true,
       "icon-rotation-alignment": "map" },
     paint: { "icon-color": ["get", "color"], "icon-halo-color": "#fff", "icon-halo-width": 1.5 } });
+  map.addLayer({ id: "routes-leg", type: "symbol", source: "routes", filter: rpart("leg"),
+    layout: { "symbol-placement": "line-center", "text-field": ["get", "label"], "text-font": pickFont(), "text-size": 12, "text-offset": [0, -0.9],
+      "text-allow-overlap": true, "text-ignore-placement": true },
+    paint: { "text-color": "#111", "text-halo-color": "#fff", "text-halo-width": 1.6 } });
   map.addLayer({ id: "routes-vertex", type: "circle", source: "routes", filter: rpart("vertex"),
     paint: { "circle-radius": 5, "circle-color": "#fff", "circle-stroke-color": ["get", "color"], "circle-stroke-width": 2.5 } });
   // Edit Route: a small dot halfway along each leg; drag it for a new point there.
@@ -577,7 +584,7 @@ function updateFootprint() {
   $("info-footprint").textContent = atlas.n > 1
     ? `${atlas.n * atlas.n} pages of ${cellTxt}`
     : cellTxt;
-  $("info-centre").textContent = toMGRS(c.lat, c.lng, 4);
+  $("info-centre").textContent = coordText(c.lat, c.lng, true);
   $("info-style").textContent = (styles.find(([id]) => id === printStyleId()) || [, printStyleId()])[1];
   $("info-grid").textContent = state.scale <= 12000 ? "MGRS 1 km + 100 m ticks" : state.scale >= 100000 ? "MGRS 1 km, 10 km bold" : "MGRS 1 km";
   const pages = atlas.n > 1 ? atlas.n * atlas.n + 1 : 1;
@@ -705,7 +712,7 @@ function drawRoutes() {
   const list = shown(routes);
   router.want(list);
   routeStatus();
-  const fc = routesFC(list, router);
+  const fc = routesFC(list, router, state.layers.legLabels !== false ? (meters) => fmtLength(meters, state.units) : null);
   const r = editing && routes.find((x) => x.id === editing.id);
   if (r) {
     // A dot halfway along each leg as it is drawn (along the roads once worked out).
@@ -884,6 +891,42 @@ function routeEditor(r) {
 }
 /** A route's options as kept: none at all when there are none (the item stays as it was). */
 function setRouteOptions(r, options) { if (options.length) r.options = options; else delete r.options; }
+/** Reverse Route: the last point becomes the first. The legs are worked out again from the new start
+ *  (a one-way road can make the way back different); a shared route is reversed on all devices. */
+function reverseRoute(r) {
+  r.points = r.points.slice().reverse();
+  persist("route", true);
+}
+const legsOpen = new Set();         // the routes whose Legs are open in the list
+/** A route's Legs (each one's distance, as it is drawn, and its bearing from point to point, magnetic
+ *  and grid), then its Start and End, as in the app's route panel. */
+function routeEnds(r) {
+  const box = document.createElement("div");
+  box.className = "route-ends";
+  const legs = routeLegs(r, router);
+  const details = document.createElement("details");
+  details.className = "route-options route-legs";
+  details.open = legsOpen.has(r.id);
+  details.ontoggle = () => { if (details.open) legsOpen.add(r.id); else legsOpen.delete(r.id); };
+  const summary = document.createElement("summary");
+  summary.innerHTML = `Legs <span class="hint">${legs.length}</span>`;
+  details.appendChild(summary);
+  legs.forEach((leg, i) => {
+    const b = arrowInfo({ a: leg.a, b: leg.b });
+    const line = document.createElement("div");
+    line.className = "route-leg";
+    line.textContent = `${i + 1} → ${i + 2}   ${fmtLength(leg.meters, state.units)} · ${fmtBearing(b.magBearing)}M · ${fmtBearing(b.gridBearing)}G`;
+    details.appendChild(line);
+  });
+  box.appendChild(details);
+  for (const [name, p] of [["Start", r.points[0]], ["End", r.points[r.points.length - 1]]]) {
+    const line = document.createElement("div");
+    line.className = "route-end";
+    line.innerHTML = `<span>${name}</span><span>${coordText(p.lat, p.lng)}</span>`;
+    box.appendChild(line);
+  }
+  return box;
+}
 const optionsOpen = new Set();      // the routes whose Route Options are open in the list
 /** Route Options of a route along roads or trails (not Straight Line): its Route Type's switches,
  *  Trail Difficulty (Walking), the group whose shapes it avoids, and which Way. Folded; the
@@ -1180,7 +1223,7 @@ function deleteGroup(name, items) {
 }
 /** What the list says under an item's name. */
 function itemDetail(kind, it) {
-  if (kind === "marker") return toMGRS(it.lat, it.lng, 4);
+  if (kind === "marker") return coordText(it.lat, it.lng, true);
   if (kind === "arrow") {
     const i = arrowInfo(it);
     return `${fmtDistance(i.distance)} · ${fmtBearing(i.trueBearing)} T · ${fmtBearing(i.gridBearing)} G · ${fmtBearing(i.magBearing)} M`;
@@ -1255,10 +1298,13 @@ function itemRow(kind, it) {
     row.appendChild(routeEditor(it));
     const o = routeOptionsEditor(it);
     if (o) row.appendChild(o);
-    const edit = Object.assign(document.createElement("button"), { type: "button", className: "secondary compact edit-route", textContent: editing && editing.id === it.id ? "Editing…" : "Edit Route" });
-    edit.disabled = !!(editing && editing.id === it.id);
-    edit.onclick = () => editRoute(it.id);
-    row.appendChild(edit);
+    row.appendChild(routeEnds(it));
+    const buttons = document.createElement("div");
+    buttons.className = "route-actions";
+    const being = !!(editing && editing.id === it.id);
+    const button = (text, onclick) => Object.assign(document.createElement("button"), { type: "button", className: "secondary compact", textContent: text, disabled: being, onclick });
+    buttons.append(button(being ? "Editing…" : "Edit Route", () => editRoute(it.id)), button("Reverse Route", () => reverseRoute(it)));
+    row.appendChild(buttons);
   }
   if (groups.some((g) => g.name)) row.appendChild(groupEditor(kind, it));
   if (paletteOpenFor === it.id) {
@@ -1449,7 +1495,12 @@ function fileHint(text, error = false) {
   clearTimeout(fileHint.timer);
   fileHint.timer = setTimeout(() => { el.textContent = FILE_HINT; el.classList.remove("error"); }, 12000);
 }
-$("units").onchange = (e) => { state.units = e.target.value; saveSettings(); saveShapes(); renderLists(); if (terrain) terrain.refresh(); };
+$("units").onchange = (e) => { state.units = e.target.value; saveSettings(); saveShapes(); drawRoutes(); renderLists(); if (terrain) terrain.refresh(); };
+$("coord-format").onchange = (e) => {
+  setCoordFormat(e.target.value);
+  renderLists(); updateFootprint(); drawMe();
+  if (terrain) terrain.refresh();
+};
 $("shape-measure").onchange = (e) => { state.shapeMeasure = e.target.checked; saveSettings(); saveShapes(); };
 document.addEventListener("keydown", (e) => {
   const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
@@ -1540,7 +1591,7 @@ function renderLayerPanel() {
   const hidden = state.layers.off.filter((g) => have.has(g)).length;
   $("layers-summary").textContent = hidden ? `${hidden} hidden` : "";
 }
-$("layers-reset").onclick = () => { state.layers = { ...LAYER_DEFAULTS }; saveSettings(); redraw(); renderLayerPanel(); renderLiveSwitches(); renderTerrainSwitch(); drawLive(); drawGrid(); if (terrain) terrain.refresh(); };
+$("layers-reset").onclick = () => { state.layers = { ...LAYER_DEFAULTS }; saveSettings(); redraw(); renderLayerPanel(); renderLiveSwitches(); renderRouteSwitches(); drawRoutes(); renderTerrainSwitch(); drawLive(); drawGrid(); if (terrain) terrain.refresh(); };
 /** The Analysis Overlay switch, at the top of the Terrain Analysis view. */
 function renderTerrainSwitch() {
   if (!terrain || !terrain.available) return;
@@ -1623,6 +1674,12 @@ function drawLive() {
 }
 setInterval(drawLive, 5000);
 
+function renderRouteSwitches() {
+  $("route-switches").replaceChildren(
+    toggle("Leg Distances on Map", state.layers.legLabels !== false, (on) => { state.layers.legLabels = on; saveSettings(); drawRoutes(); },
+      "Each leg's distance as a label on its route. On screen only."),
+  );
+}
 function renderLiveSwitches() {
   const box = $("live-switches");
   box.replaceChildren(
@@ -1654,7 +1711,7 @@ function liveClick(e) {
   const h = hits[0];
   if (h.layer.id === "me-symbol") {
     const m = state.myLocation;
-    popup([m.lng, m.lat], `<b>${escapeHtml(cleanText($("display-name").value, MAX_NAME))}</b><span>${toMGRS(m.lat, m.lng, 5)}</span><span>My Location, placed by hand. Drag it to move it.</span>`);
+    popup([m.lng, m.lat], `<b>${escapeHtml(cleanText($("display-name").value, MAX_NAME))}</b><span>${coordText(m.lat, m.lng)}</span><span>My Location, placed by hand. Drag it to move it.</span>`);
   } else if (PEOPLE_LAYERS.includes(h.layer.id)) showPerson(h.properties.uid);
   else showShared(h.properties.id);
   return true;
@@ -1669,7 +1726,7 @@ function showPerson(uid) {
   if (!p) return;
   const age = (+p.age || 0) + (Date.now() - st.at) / 1000;
   const metric = state.units === "metric";
-  const lines = [`<b>${escapeHtml(p.name)}</b>`, `<span>${toMGRS(p.lat, p.lon, 5)}</span>`, `<span>Location: ${ageText(age)}</span>`];
+  const lines = [`<b>${escapeHtml(p.name)}</b>`, `<span>${coordText(p.lat, p.lon)}</span>`, `<span>Location: ${ageText(age)}</span>`];
   if (Number.isFinite(p.speed) && p.speed > 0.5) lines.push(`<span>Speed: ${metric ? Math.round(p.speed * 3.6) + " km/h" : Math.round(p.speed * 2.23694) + " mph"}${Number.isFinite(p.course) ? " · " + fmtBearing(p.course) + " T" : ""}</span>`);
   if (Number.isFinite(p.acc)) lines.push(`<span>Accuracy: ±${metric ? Math.round(p.acc) + " m" : Math.round(p.acc * 3.28084) + " ft"}</span>`);
   popup([p.lon, p.lat], lines.join(""));
@@ -1684,7 +1741,7 @@ function showShared(id) {
   if (!d) return;
   const [lon, lat] = d.points[0];
   const name = d.label || (d.kind === "target" ? `Target ${cardOf(f).number}` : "Unnamed");
-  const lines = [`<b>${escapeHtml(name)}</b>`, `<span>${sharedDetail(f, d)}</span>`, `<span>${toMGRS(lat, lon, 5)}</span>`];
+  const lines = [`<b>${escapeHtml(name)}</b>`, `<span>${sharedDetail(f, d)}</span>`, `<span>${coordText(lat, lon)}</span>`];
   if (d.kind === "card" || d.kind === "target") lines.push(...cardLines(cardOf(f), String(id)));
   if (d.kind === "route") {
     let m = 0;
@@ -1757,7 +1814,7 @@ function cardsSection(cards) {
         row.className = "item";
         const at = card.located ? inverse(card.lat, card.lng, t.lat, t.lng) : null;
         const detail = [t.measured ? `Measured ${fmtRange(t.measured, state.units)}` : "",
-          at ? `${fmtRange(at.distance, state.units)} · ${fmtBearing(at.initialBearing)} T` : toMGRS(t.lat, t.lng, 4), sharedBy(t)].filter(Boolean).join(" · ");
+          at ? `${fmtRange(at.distance, state.units)} · ${fmtBearing(at.initialBearing)} T` : coordText(t.lat, t.lng, true), sharedBy(t)].filter(Boolean).join(" · ");
         row.innerHTML = `
           <div class="item-row">
             <span class="dot target${light(t.color) ? " light" : ""}" style="background:${t.color}">${t.number}</span>
@@ -2035,7 +2092,7 @@ function drawMe() {
     } catch { /* a new map style is still loading */ }
   }
   $("my-location").hidden = !sharingOn();
-  $("my-location-text").textContent = m ? `My Location: ${toMGRS(m.lat, m.lng, 5)}` : "My Location: Not Shared. Set it with Set My Location in the map's Layers tab.";
+  $("my-location-text").textContent = m ? `My Location: ${coordText(m.lat, m.lng)}` : "My Location: Not Shared. Set it with Set My Location in the map's Layers tab.";
   $("my-location-stop").hidden = !m;
 }
 $("my-location-stop").onclick = stopMe;
@@ -2076,6 +2133,7 @@ function onLive(l) {
   renderMessages();
 }
 renderLiveSwitches();
+renderRouteSwitches();
 showTab(tab);
 if (view === "messages") { view = "map"; showView("messages"); }
 $("add-me").hidden = true;            // until the server says location sharing is enabled

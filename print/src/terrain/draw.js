@@ -96,7 +96,8 @@ function fillFor(ctx, style, bw, unit) {
   return ctx.createPattern(patternTile(style.pattern, s, Math.max(1, unit / 6)), "repeat");
 }
 
-/** The overlay as a canvas the size of the result raster, for the map on screen. */
+/** The overlay as a canvas the size of the result raster, for the map on screen. In color the pixels
+ *  are solid: the map layer's opacity (Overlay Opacity) is what thins them. */
 export function overlayCanvas(result, t, bw) {
   const { width, height } = result, keys = pixelKeys(result, t);
   const c = OffscreenCanvasOr(width, height), g = c.getContext("2d");
@@ -106,7 +107,7 @@ export function overlayCanvas(result, t, bw) {
     const k = keys[i];
     if (!k) continue;
     const st = STYLES[k], p = i * 4;
-    if (!bw) { d[p] = st.rgba[0]; d[p + 1] = st.rgba[1]; d[p + 2] = st.rgba[2]; d[p + 3] = st.rgba[3]; continue; }
+    if (!bw) { d[p] = st.rgba[0]; d[p + 1] = st.rgba[1]; d[p + 2] = st.rgba[2]; d[p + 3] = 255; continue; }
     const x = i % width, y = (i / width) | 0;
     const on = st.pattern === "dots" ? x % 4 === 1 && y % 4 === 1 : st.pattern === "dense" ? (x + y) % 3 === 0 || (x - y + 3000) % 3 === 0 : (x + y) % 4 === 0;
     if (on) { d[p] = d[p + 1] = d[p + 2] = 20; d[p + 3] = 230; }
@@ -184,6 +185,12 @@ export function inputsLine(t, units, where) {
     parts.push(`budget ${+t.powerW.toFixed(2)} W, gains ${t.txGain} / ${t.rxGain} dBi, cable ${t.cableLoss} dB, sensitivity ${t.sens} dBm`);
   }
   return parts.join(" · ");
+}
+
+/** The line on screen under a result: which elevation data it came from. */
+export function sourceLine(src) {
+  if (!src) return "";
+  return `Elevation Data: ${src.source || "source not named by the server"}${src.sourceDate ? ` (${src.sourceDate})` : ""}${src.built ? ` · tiles built ${src.built}` : ""}`;
 }
 
 /** Elevation data line: source, date and when the tiles were built. */

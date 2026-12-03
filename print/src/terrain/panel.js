@@ -5,11 +5,12 @@ import * as maplibregl from "maplibre-gl";
 import { findElevation, TerrainEngine } from "./client.js";
 import { pixelMetres, profileAnalysis } from "./core.js";
 import {
-  FT, LIMITS, VIEW_LIMITS, HF_NOTE, legend, overlayCanvas, drawSwatch, fmtH, fmtD, inputsLine, dataLine,
+  FT, LIMITS, VIEW_LIMITS, HF_NOTE, legend, overlayCanvas, drawSwatch, fmtH, fmtD, inputsLine, dataLine, sourceLine,
   profileReadouts, drawProfile,
 } from "./draw.js";
 import { inverse, destination, fmtBearing } from "../geo.js";
 import { toMGRS, zoneFor } from "../utm.js";
+import { coordText } from "../coords.js";
 import { declinationInfo } from "../declination.js";
 
 export const TERRAIN_SOURCES = ["terrain-overlay", "terrain-lines"];
@@ -22,7 +23,9 @@ export const DEFAULTS = {
   // receiver: 12 dB SINAD at about 0.35 µV.
   budgetOn: false, powerW: 5, txGain: -2, rxGain: -2, cableLoss: 0, sens: -116,
   printProfile: false,
+  opacity: 0.45,          // Overlay Opacity of the result on screen: 0 to 50 %, as in the app
 };
+const MAX_OPACITY = 0.5;
 
 const FREQS = [["MURS 151 MHz", 151.82], ["2 m Amateur 146 MHz", 146], ["GMRS / FRS 462 MHz", 462.6], ["70 cm Amateur 440 MHz", 440], ["915 MHz ISM (LoRa, Meshtastic)", 915]];
 const OBSERVER = [["Standing", 6 * FT]];
@@ -39,6 +42,10 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
   if (!src) return off;
   root.hidden = false;
   const t = state.terrain = { ...DEFAULTS, ...(state.terrain || {}) };
+  if (!Number.isFinite(t.opacity)) t.opacity = DEFAULTS.opacity;
+  t.opacity = Math.min(MAX_OPACITY, Math.max(0, t.opacity));
+  /** The layer's opacity. Black and white (patterns, already dark) is scaled so that the default is as it was. */
+  const overlayOpacity = () => (state.layers.ink === "bw" ? Math.min(1, t.opacity / DEFAULTS.opacity) : t.opacity);
   const engine = new TerrainEngine(new URL("terrain-worker.js", document.baseURI).href, src);
   const body = root.querySelector("#terrain-controls");
   let picking = null;              // "point" | "a" | "b" while waiting for a tap
@@ -55,7 +62,7 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
   function addLayers() {
     if (!map.getSource("terrain-overlay")) {
       map.addSource("terrain-overlay", { type: "image", url: EMPTY_IMG, coordinates: [[0, 0.001], [0.001, 0.001], [0.001, 0], [0, 0]] });
-      map.addLayer({ id: "terrain-overlay", type: "raster", source: "terrain-overlay", paint: { "raster-fade-duration": 0, "raster-resampling": "nearest" } }, "footprint-fill");
+      map.addLayer({ id: "terrain-overlay", type: "raster", source: "terrain-overlay", paint: { "raster-fade-duration": 0, "raster-resampling": "nearest", "raster-opacity": overlayOpacity() } }, "footprint-fill");
     }
     if (!map.getSource("terrain-lines")) {
       map.addSource("terrain-lines", { type: "geojson", data: fc([]) });
@@ -107,6 +114,7 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
     }
     map.getSource("terrain-lines").setData(fc(feats));
     const img = map.getSource("terrain-overlay");
+    if (map.getLayer("terrain-overlay")) map.setPaintProperty("terrain-overlay", "raster-opacity", overlayOpacity());
     if (show && t.kind === "area" && area) {
       const [w, s, e, n] = area.result.bounds;
       overlayCanvas(area.result, t, state.layers.ink === "bw").toBlob((blob) => {
@@ -229,7 +237,7 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
 
   function pointRow(key, label) {
     const p = t[key];
-    const txt = p ? `${toMGRS(p.lat, p.lng, 5)} · ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` : "not placed";
+    const txt = p ? coordText(p.lat, p.lng) : "not placed";
     const btn = h("button", { type: "button", class: `secondary compact${picking === key ? " active" : ""}`, text: picking === key ? "Tap the map…" : p ? "Move" : "Place",
       onclick: () => { picking = picking === key ? null : key; map.getCanvas().style.cursor = picking ? "crosshair" : ""; render(); } });
     return h("div", { class: "terrain-point" }, h("span", { class: "terrain-point-label", text: label }), h("span", { class: "terrain-point-pos", text: txt }), btn);
@@ -281,6 +289,18 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
       range.oninput = () => { out.textContent = fmtD(+range.value * f, units()); };
       range.onchange = () => { t.radius = Math.min(MAX_RADIUS, Math.max(1000, +range.value * f)); changed(); render(); };
       body.append(h("div", { class: "terrain-row terrain-range" }, h("span", { text: "Radius" }), range, out));
+      // How strongly the colors lie on the map: changed at once, nothing is worked out again.
+      const pct = Math.round(t.opacity * 100);
+      const fade = h("input", { type: "range", min: "0", max: String(MAX_OPACITY * 100), step: "5", "aria-label": "Overlay Opacity" });
+      fade.value = String(pct);
+      const shown = h("span", { class: "terrain-radius", text: `${pct} %` });
+      fade.oninput = () => {
+        t.opacity = +fade.value / 100;
+        shown.textContent = `${fade.value} %`;
+        if (map.getLayer("terrain-overlay")) map.setPaintProperty("terrain-overlay", "raster-opacity", overlayOpacity());
+      };
+      fade.onchange = save;
+      body.append(h("div", { class: "terrain-row terrain-range" }, h("span", { text: "Overlay Opacity" }), fade, shown));
     }
 
     if (radio) {
@@ -302,6 +322,7 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
     body.append(adv);
 
     body.append(h("div", { class: "terrain-status status", text: status }));
+    body.append(h("div", { class: "hint terrain-source", text: sourceLine(src) }));
     body.append(h("div", { class: "terrain-legend" }));
     body.append(h("div", { class: "terrain-profile" }));
     if (t.kind === "line") {
@@ -310,7 +331,7 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
       body.append(h("label", { class: "check" }, cb, h("span", { text: "Include Profile Page" })));
     }
     body.append(h("div", { class: "hint terrain-limits", text: radio ? `${LIMITS} ${HF_NOTE}` : VIEW_LIMITS }));
-    body.append(h("div", { class: "hint", text: `${dataLine(src)}. ${src.attribution}` }));
+    if (src.attribution) body.append(h("div", { class: "hint", text: src.attribution }));
     renderLegend();
     renderProfile();
     drawMap();
