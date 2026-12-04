@@ -251,6 +251,7 @@
     <p class="quiet" id="app-none" hidden>No app is installed on the server. To download the latest release, run
       <span class="mono">./scripts/app.sh fetch</span> on the server. To add an app file, run
       <span class="mono">./scripts/app.sh add &lt;file.apk&gt;</span>.</p>
+    <p class="quiet" id="app-check"></p>
   </section>
 
   <section class="card" id="share-card" data-for="services" hidden>
@@ -362,6 +363,14 @@
       return data;
     });
   const when = (seconds) => seconds ? new Date(seconds * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "Never";
+  // The quiet line under the app: when the server last looked for a newer one (it looks once a day).
+  const appCheckText = (check, app) => {
+    if (!check) return "";
+    if (!check.auto) return "Automatic download is off.";
+    if (app && app.source === "by hand") return "The server keeps the app you added and does not look for a newer one.";
+    const last = check.checked ? `Last checked: ${when(Date.parse(check.checked) / 1000)}.` : "Not checked yet.";
+    return `${last}${check.ok ? "" : " The latest try did not work."} The server checks once a day.`;
+  };
   // A server text with a moment in it: the server's clock wrote it (atText); show it in this browser's time.
   const local = (r) => r.at && r.atText ? r.text.replace(r.atText, when(r.at)) : r.text;
   const ago = (seconds) => seconds < 60 ? `${seconds} seconds ago` : `${Math.floor(seconds / 60)} minutes ago`;
@@ -401,6 +410,7 @@
     lastKeySet = info.netbird.keySet;
     // The app, for devices to install from here.
     const app = info.app;
+    $("app-check").textContent = appCheckText(info.appCheck, app);
     $("app-there").hidden = !app;
     $("app-none").hidden = !!app;
     if (app) {

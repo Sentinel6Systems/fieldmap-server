@@ -112,6 +112,7 @@ SHARED = os.path.join(ROOT, "ui")                   # the look and the header ev
 APP_DIR = os.environ.get("APP_DIR") or os.path.join(ROOT, "data", "app")     # the app (scripts/app.sh)
 APK = os.path.join(APP_DIR, "fieldmap.apk")
 APP_INFO = os.path.join(APP_DIR, "app.json")
+APP_CHECK = os.path.join(APP_DIR, "check.json")                                   # when the server last looked for a newer app
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".svg": "image/svg+xml"}
 
@@ -630,6 +631,23 @@ def app():
                 "source": "by hand" if info.get("source") == "by hand" else "release", "added": str(info.get("added", ""))[:10]}
     except (OSError, ValueError, TypeError):
         return None
+
+
+def app_check():
+    """When the server last looked for a newer app (tools/app-file.py writes check.json), for the line under the
+    app on the Devices page: {"auto": the download is on, "checked": when GitHub last answered (UTC, or ""),
+    "ok": whether the latest try worked}. Nothing but these three comes out of the file."""
+    try:
+        with open(APP_CHECK) as f:
+            record = json.load(f)
+        if not isinstance(record, dict):
+            raise ValueError
+    except (OSError, ValueError):
+        record = {}
+    checked = str(record.get("checked", ""))
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", checked):
+        checked = ""
+    return {"auto": record.get("auto", True) is not False, "checked": checked, "ok": record.get("ok", True) is not False}
 
 
 # ---------- the switch ----------
@@ -1510,7 +1528,7 @@ class Handler(servicekit.Handler):
                 "forwarding": {**forwarding(), "port": gateway_port(), "boxAddress": portmap.lan_ipv4() or "",
                                "changingTo": load_settings().get("changingPort") if load_settings().get("changingPort") != gateway_port() else None},
                 "defaults": defaults(),
-                "endpoints": endpoints(), "reach": report(), "phones": len(load_devices()), "app": app()}
+                "endpoints": endpoints(), "reach": report(), "phones": len(load_devices()), "app": app(), "appCheck": app_check()}
 
     def do_GET(self):
         if self.path == "/check":

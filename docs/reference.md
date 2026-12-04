@@ -797,7 +797,33 @@ remote gateway.
 ./scripts/app.sh remove                    # offer none
 ```
 
-`APP_FETCH=off` in `.env` stops the installers from downloading it. The file is kept in `data/app/`.
+`APP_FETCH=off` in `.env` stops the installers, and the daily check below, from downloading it. The file is kept in `data/app/`.
+
+### The daily check for a newer app
+
+Both installers run `./scripts/app.sh schedule`, which installs and enables `fieldmap-app-check.timer` (and its service,
+`fieldmap-app-check.service`) from `systemd/`: `OnCalendar=daily`, `RandomizedDelaySec=6h`, `Persistent=true` (a run missed
+while the server was off happens at the next start). The service is a oneshot that runs `./scripts/app.sh check` as the user
+of the services, not as root, with `NoNewPrivileges`, `PrivateTmp` and `ProtectSystem=strict`; it may write only `data/app/`.
+It makes outbound HTTPS requests to GitHub and needs no port and no firewall rule.
+
+- A new release replaces the file only after the whole download has passed the checks (its SHA-256 against the one GitHub
+  lists, and that it is an Android app); until then the server keeps offering the old file, never a half one.
+- An app added by hand (`app.sh add`) is not replaced and not compared. `APP_FETCH=off` is never downloaded: `schedule` removes
+  the timer and the service (run the installer again, or `./scripts/app.sh schedule`, after changing it), and a stray run
+  asks nothing. `./scripts/app.sh schedule remove` removes them too; the installers do that for a server without remote access.
+- Offline, or GitHub down: the run ends well with one line in the journal (`journalctl -u fieldmap-app-check`), the app on the
+  server stays, and the next run tries again. No failed unit is left behind.
+- `data/app/check.json` records it for the Devices page: `checked` (when GitHub last answered, UTC), `tried` and `ok` (the
+  latest try, and whether it worked) and `auto` (the download is on). A manual `./scripts/app.sh fetch` writes it too, and
+  so does Software Update. `GET /info` of the Devices service carries `appCheck` (`auto`, `checked`, `ok`) for the line under
+  the SHA-256: "Last checked: ... The server checks once a day.", or "Automatic download is off.".
+
+```bash
+systemctl list-timers fieldmap-app-check      # when it runs next
+sudo systemctl start fieldmap-app-check       # look now
+./scripts/app.sh check                        # the same, in the terminal
+```
 
 ## Remote access options and commands
 

@@ -392,10 +392,13 @@ if [ "${REMOTE:-yes}" != no ]; then
         ./scripts/firewall.sh install
     fi
     echo "== The Fieldmap app, for devices to install from the Devices page"
-    before="$(sum_of "$DATA/app")"
+    before="$(sum_of "$DATA/app"/fieldmap.apk "$DATA/app"/app.json)"
     ./scripts/app.sh fetch || echo "WARNING: the app could not be fetched (see above). Everything else works." >&2
-    [ "$(sum_of "$DATA/app")" = "$before" ] || changed "the Fieldmap app on this server ($DATA/app)"
+    [ "$(sum_of "$DATA/app"/fieldmap.apk "$DATA/app"/app.json)" = "$before" ] || changed "the Fieldmap app on this server ($DATA/app)"
+    # Once a day the server looks for a newer app (not with APP_FETCH=off, which removes the timer).
+    ./scripts/app.sh schedule || echo "WARNING: the daily check for a newer app is not set up (see above). Everything else works." >&2
 else
+    ./scripts/app.sh schedule remove || true
     if [ ! -e "$DATA/remote/run/no-remote" ]; then
         sudo -u "$SVC_USER" mkdir -p "$DATA/remote/run" && sudo -u "$SVC_USER" touch "$DATA/remote/run/no-remote"
         changed "remote access left out (REMOTE=no)"

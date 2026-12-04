@@ -451,6 +451,11 @@ No app store or account is needed.
 
 To update the app, download it again and install it over the old one. Offline areas and markers stay.
 
+The server looks once a day for a newer release of the app, and keeps the newest one for **Download App**. A new file
+replaces the old one only after it has been downloaded whole and checked. The line under the SHA-256 says when the server
+last checked. An app you added by hand stays, and **Automatic download is off** when `APP_FETCH=off` is set in `.env`
+(see the reference). A server with no internet keeps offering the app it has.
+
 ### Connect the app
 
 Open the app, go to **Menu** › **Server**, and press **Find Server**, or type the **Server Address** and press

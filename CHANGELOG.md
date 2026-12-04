@@ -2,6 +2,15 @@
 
 ## Since v1.0.0
 
+- **The server looks for a newer Fieldmap app once a day.** Both installers set up `fieldmap-app-check.timer` (daily, a
+  random delay of up to 6 hours, and at the next start when the server was off at the time), which runs
+  `scripts/app.sh check` as the user of the services, not as root. A new release replaces the file only after the whole
+  download has passed the existing checks; an app added by hand stays; `APP_FETCH=off` never downloads and removes the timer
+  (`scripts/app.sh schedule` does the installing and the removing). Offline or GitHub down: the run ends quietly with one
+  line in the journal and the current app stays offered. Outbound requests only: no port, no firewall change. The Devices
+  page has a quiet line under the SHA-256 (**Last checked: ... The server checks once a day.**, or **Automatic download is
+  off.**), from `data/app/check.json`, which every fetch writes. The installers no longer report the app as changed
+  because of that record.
 - **Push-to-Talk in the map's Comms: listen only.** While Push-to-Talk is on at the server, Comms has a **Push-to-Talk** part
   under **Messages**: **Listen** (the browser connects as a device that never talks and shows in the app's list of
   connected people under its Display Name), a strip that names who talks (**RX · Name**, with **(to you)**; the name

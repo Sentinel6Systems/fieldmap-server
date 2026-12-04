@@ -566,6 +566,23 @@ class RemoteServerTest(unittest.TestCase):
         conf = self.rs.gateway_conf("/maps/", "http://127.0.0.1:8080/", "8443", True)
         self.assertNotIn("apk", conf, "never through the gateway")
 
+    def test_the_devices_page_is_told_when_the_server_last_looked_for_a_newer_app(self):
+        folder = tempfile.mkdtemp(dir=self.tmp.name)
+        path = os.path.join(folder, "check.json")
+        with mock.patch.object(self.rs, "APP_CHECK", path):
+            self.assertEqual({"auto": True, "checked": "", "ok": True}, self.get("/info").body["appCheck"], "no record yet")
+            for text, want in (
+                ('{"checked": "2026-01-31T12:00:00Z", "tried": "2026-02-01T12:00:00Z", "ok": false, "auto": true, "x": 1}',
+                 {"auto": True, "checked": "2026-01-31T12:00:00Z", "ok": False}),
+                ('{"auto": false}', {"auto": False, "checked": "", "ok": True}),
+                ('{"checked": "<script>alert(1)</script>"}', {"auto": True, "checked": "", "ok": True}),
+                ("not json", {"auto": True, "checked": "", "ok": True}),
+                ("[1]", {"auto": True, "checked": "", "ok": True}),
+            ):
+                with open(path, "w") as f:
+                    f.write(text)
+                self.assertEqual(want, self.get("/info").body["appCheck"], text)
+
     def test_off_by_default_and_nothing_opens_by_itself(self):
         os.remove(self.rs.SETTINGS)
         self.assertFalse(self.rs.enabled())

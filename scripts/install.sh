@@ -321,13 +321,17 @@ if [ "$REMOTE" = yes ]; then
         $SUDO env FIELDMAP_CHANGES="$FIELDMAP_CHANGES" ./scripts/firewall.sh install
     fi
     echo "== The Fieldmap app, for devices to install from the Devices page"
-    before="$(sum_of data/app)"
+    before="$(sum_of data/app/fieldmap.apk data/app/app.json)"
     ./scripts/app.sh fetch || echo "WARNING: the app could not be fetched (see above). Everything else works." >&2
-    [ "$(sum_of data/app)" = "$before" ] || changed "the Fieldmap app on this server (data/app)"
+    [ "$(sum_of data/app/fieldmap.apk data/app/app.json)" = "$before" ] || changed "the Fieldmap app on this server (data/app)"
+    # Once a day the server looks for a newer app (not with APP_FETCH=off, which removes the timer).
+    ./scripts/app.sh schedule || echo "WARNING: the daily check for a newer app is not set up (see above). Everything else works." >&2
 elif [ -f /etc/systemd/system/fieldmap-remote.service ]; then
     ./scripts/remote.sh off               # keeps the firewall
     changed "remote access removed (--no-remote)"
+    ./scripts/app.sh schedule remove || true
 else
+    ./scripts/app.sh schedule remove || true
     [ -e data/remote/run/no-remote ] || as_owner touch data/remote/run/no-remote      # no Devices page under Admin
     echo "Left out (--no-remote)."
     echo "== The firewall on this machine"
