@@ -258,7 +258,7 @@ if [ "$after" != "$before" ]; then
 fi
 # TileServer GL reads config.json, the Maps page, the styles, sprites and the list of data files only
 # when it starts. Restart it when any of them changed since the last run (not when `up` just started it).
-SUM="$( { cat config.json ui/maps.tmpl styles/*.json sprites/*.json; ls -l --time-style=+%s data/*.mbtiles; } | sha256sum | cut -c1-64)"
+SUM="$(tileserver_sum data)"
 if [ "$SUM" != "$(stamp tileserver-inputs)" ]; then
     if [ "$(echo "$after" | grep '^/tileserver ')" = "$(echo "$before" | grep '^/tileserver ')" ]; then
         docker restart tileserver >/dev/null

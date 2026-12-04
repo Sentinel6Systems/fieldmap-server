@@ -56,6 +56,14 @@ and runs the installer from a button. The button ends in root running an install
    (but the lock file, opened without following links). The page reads them; the page's "running" also needs
    systemd to say the service is active, so an update that was cut short shows as interrupted.
 
+A run by hand and a run by Software Update must agree on what changed, or one of them rebuilds and restarts what the
+other left alone. The installers compare sums of each part with the last run's, and file names sort differently in
+different locales (`package.json` before `package-lock.json` in en_US.UTF-8, after it in C). So `scripts/common.sh`
+sets `LC_ALL=C` for every script that keeps a sum, and the tile server's sum is one function, `tileserver_sum`;
+`tools/test_install_env.py` checks the sums in both. Node.js's version is part of the map's sum on purpose: the unit's
+`PATH` (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`) is what `sudo` uses on Debian, but a Node.js in
+a place only a user's shell finds (nvm, `/snap/bin`) would make the two disagree.
+
 What this does not change: the account that owns the clone is already trusted like root on these machines (it is in
 the `docker` group, and it runs the installer with sudo by hand), and an update runs code from origin as root, as a
 `sudo ./scripts/install.sh` after a `git pull` does. The path above keeps a *browser* from choosing anything.

@@ -250,7 +250,7 @@ before="$(ids)"
 # it starts, and `up -d` leaves a running container alone. Restart it when any of them changed
 # since the last run of this script (not when `up` just started it).
 STAMP="$DATA/.tileserver-inputs.sha256"
-SUM="$( { cat config.json ui/maps.tmpl styles/*.json sprites/*.json; ls -l --time-style=+%s "$DATA"/*.mbtiles; } | sha256sum | cut -d' ' -f1)"
+SUM="$(tileserver_sum "$DATA")"
 if [ "$(cat "$STAMP" 2>/dev/null)" != "$SUM" ]; then
     if [ "$(ids)" = "$before" ]; then
         docker restart tileserver >/dev/null

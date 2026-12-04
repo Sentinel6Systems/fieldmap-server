@@ -2,6 +2,14 @@
 
 ## Since v1.0.0
 
+- **A run of the installer by hand and one by Software Update now agree on what changed.** An update that changed
+  only the user guide rebuilt the map and restarted the tile server. The installers compare sums of what goes into
+  each part with the last run's, and the order of file names depends on the locale: a shell with en_US.UTF-8 puts
+  `package.json` before `package-lock.json` and `usgs-dark.json` before `usgs-dark@2x.json`, the update's fixed
+  environment (C) the other way round, so the sums of the map (`print/`) and of the tile server's inputs came out
+  different, and each run saw "changed" after the other kind. `scripts/common.sh` now sets `LC_ALL=C`, the sum of the
+  tile server's inputs is one function there (`tileserver_sum`), and `tools/test_install_env.py` checks that the sums
+  are the same in both environments.
 - **Software Update under Admin.** **Admin** › **Software Update** shows the installed version and **Update Now**,
   which fetches origin, fast-forwards the clone (`--ff-only`, as the clone's owner: it never discards a change and
   stops on a changed or diverged clone) and runs the installer the server was installed with (`install.sh`, or
