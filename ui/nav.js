@@ -1,10 +1,11 @@
 // fieldmap-server: the header every page shares. A page carries
-//   <header class="fm-bar" id="fm-bar" data-page="map|messages|guide|access|services|phones|builder|update" data-root="<its own folder>"></header>
+//   <header class="fm-bar" id="fm-bar" data-page="map|comms|guide|access|services|phones|builder|update" data-root="<its own folder>"></header>
 // and loads this file right after it. The header shows the name, a link to each page that
 // is there (the current one marked), and a Home button when the site sets one.
 //
-// The Map (printing is one of its tabs), Messages and the User Guide are for everyone. Messages
-// is a view of the map's own page (/map/?messages): the map switches between the two in place
+// The Map (printing is one of its tabs), Comms and the User Guide are for everyone. Comms
+// (messages with the devices on this server) is a view of the map's own page (/map/?comms; the
+// older /map/?messages still opens it): the map switches between the two in place
 // (it sets data-page and calls window.fmNavRedraw()); from other pages it is a link. What not everyone
 // needs is under the Admin tab: remote access (its switch and how devices come in), the services
 // devices use (sharing and messages, push-to-talk), the devices (the app, pairing), the map
@@ -13,7 +14,7 @@
 //
 // Where the other pages are is found out, not configured, on this page's own host:
 //   the map           /map/          (its config.json answers)
-//   Messages          /map/?messages (when the map is there and its sharing service answers;
+//   Comms             /map/?comms (when the map is there and its sharing service answers;
 //                                    "Unavailable" while sharing is switched off)
 //   the User Guide    /guide/        (its fieldmap.css answers)
 //   the map builder   /mapadmin/     (answers; "Unavailable" when only its place is there)
@@ -28,9 +29,10 @@
   if (!bar) return;
   let here = bar.dataset.page;
   const own = new URL(bar.dataset.root || "./", location.href).pathname;
-  const onMap = here === "map" || here === "messages";
-  if (here === "map" && new URLSearchParams(location.search).has("messages")) bar.dataset.page = here = "messages";
-  const PAGES = [["map", "Map", "Map"], ["messages", "Messages", "Messages"], ["guide", "User Guide", "Guide"], ["admin", "Admin", "Admin"]];
+  const onMap = here === "map" || here === "comms";
+  const asked = new URLSearchParams(location.search);
+  if (here === "map" && (asked.has("comms") || asked.has("messages"))) bar.dataset.page = here = "comms";
+  const PAGES = [["map", "Map", "Map"], ["comms", "Comms", "Comms"], ["guide", "User Guide", "Guide"], ["admin", "Admin", "Admin"]];
   // Under Admin, in this order: what the server does first (remote access, its services), then the
   // devices that use it, then the maps. The Admin tab opens the first one that is running.
   const ADMIN = [["access", "Remote Access"], ["services", "Services"], ["phones", "Devices"], ["builder", "Map Builder"], ["update", "Software Update"]];
@@ -47,7 +49,7 @@
     '<rect x="3" y="3" width="18" height="18"/><path d="M3 10h18M10 3v18"/><circle cx="15.5" cy="15.5" r="1.6" fill="currentColor" stroke="none"/></svg>';
 
   // Where each page is: its address, "off" (installed, not running) or nothing (not there).
-  const place = (found, key) => (key === "messages" && onMap ? (found.messages === "off" && here !== "messages" ? "off" : own + "?messages")
+  const place = (found, key) => (key === "comms" && onMap ? (found.comms === "off" && here !== "comms" ? "off" : own + "?comms")
     : key === "map" && onMap ? own : key === here ? (BESIDE[key] || key === "update" ? location.pathname : own) : found[key]);
 
   let last = {};
@@ -65,8 +67,8 @@
         current = inAdmin;
         href = inAdmin ? place(found, here) : running[0] || (ADMIN.some(([k]) => found[k] === "off") ? "off" : null);
       }
-      // Messages are off with the server's sharing switch: say where it is.
-      const why = key === "messages" ? "Messages are disabled on this server. Enable Location Sharing and Messages in Admin > Services."
+      // Comms is off with the server's sharing switch: say where it is.
+      const why = key === "comms" ? "Comms is disabled on this server. Enable Location Sharing and Messages in Admin > Services."
         : `${long} is unavailable on this server.`;
       if (!current && href === "off") nav.append(el("span", { className: "fm-off", title: why }, ...text, el("small", { textContent: "Unavailable" })));
       else if (current || href) {
@@ -131,8 +133,8 @@
     if (config && typeof config === "object") {
       found.map = mapRoot;
       // Messages go through the sharing service; a server from before messages has none.
-      if (share && share.enabled === false) found.messages = "off";
-      else if (share && share.messages) found.messages = mapRoot + "?messages";
+      if (share && share.enabled === false) found.comms = "off";
+      else if (share && share.messages) found.comms = mapRoot + "?comms";
       // Only a web address: never a script.
       try {
         const url = config.homeUrl && new URL(config.homeUrl, location.href);

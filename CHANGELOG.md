@@ -2,6 +2,9 @@
 
 ## Since v1.0.0
 
+- **Messages is now Comms, as in the app.** The header's Messages entry and page are **Comms** (at `/map/?comms`; the older
+  `/map/?messages` still opens it): one Display Name for all of Comms, and **Messages** as its part, as before. The
+  **Unavailable** tag, the unread number and the guide use the new name.
 - **Mesh Radio is optional, and off at first.** Admin › Services has a **Mesh Radio** switch, like Location Sharing and
   Push-to-Talk; it needs Location Sharing and Messages, and says so while sharing is off. While it is off the
   **Mesh Radio Channel** block is hidden, `GET /mapshare/mesh` answers 404 and `GET /mapshare/info` leaves out the

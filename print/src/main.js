@@ -129,8 +129,8 @@ let selected = null;        // {kind:"marker"|"arrow"|"route"|"shape", id}
 let paletteOpenFor = null;  // id of the row whose swatches are open
 // The panel's tab: layers | markers | print | terrain. The sheet is on the map only on the Print tab.
 let tab = qs.has("print") ? "print" : ["layers", "markers", "print"].includes(state.tab) ? state.tab : "layers";
-// The page shows the map, or Messages (the header's Messages page, ?messages) in its place.
-let view = qs.has("messages") ? "messages" : "map";
+// The page shows the map, or Comms (the header's Comms page, ?comms; the older ?messages too) in its place.
+let view = qs.has("comms") || qs.has("messages") ? "comms" : "map";
 
 fetch("config.json").then((r) => (r.ok ? r.json() : {})).then((c) => (config = c)).catch(() => {});
 
@@ -2010,8 +2010,8 @@ function renderMessages() {
   const convs = live ? conversations(live.messages.list, live.uid, nameOf) : [];
   const unread = convs.reduce((n, c) => n + c.unread, 0);
   markUnread(unread);
-  document.title = `${unread ? `(${unread}) ` : ""}${view === "messages" ? "Messages" : "Map"}`;
-  if (view !== "messages") return;
+  document.title = `${unread ? `(${unread}) ` : ""}${view === "comms" ? "Comms" : "Map"}`;
+  if (view !== "comms") return;
   $("conversations-view").hidden = !!openConversation || picking;
   $("pick-view").hidden = !picking;
   $("conversation").hidden = !openConversation;
@@ -2051,9 +2051,9 @@ function renderMessages() {
   if (list.length !== shownCount) { shownCount = list.length; $("messages-page").scrollTop = $("messages-page").scrollHeight; }
   live.markRead(openConversation);
 }
-/** The unread count on the header's Messages link (the header is drawn again now and then). */
+/** The unread count on the header's Comms link (the header is drawn again now and then). */
 function markUnread(n) {
-  const a = document.querySelector('#fm-bar a[data-page="messages"]');
+  const a = document.querySelector('#fm-bar a[data-page="comms"]');
   if (!a) return;
   let b = a.querySelector(".badge");
   if (!b) { b = Object.assign(document.createElement("span"), { className: "badge" }); a.append(b); }
@@ -2062,25 +2062,25 @@ function markUnread(n) {
 }
 window.addEventListener("fm-nav", () => renderMessages());
 
-/** Map or Messages, switched in place: the header marks it, the address keeps it. */
+/** Map or Comms, switched in place: the header marks it, the address keeps it. */
 function showView(name) {
-  if (name === view && $("messages-page").hidden === (name !== "messages")) return;
+  if (name === view && $("messages-page").hidden === (name !== "comms")) return;
   view = name;
   setMode(null);
-  document.body.classList.toggle("view-messages", name === "messages");
-  $("messages-page").hidden = name !== "messages";
+  document.body.classList.toggle("view-comms", name === "comms");
+  $("messages-page").hidden = name !== "comms";
   const bar = $("fm-bar");
   bar.dataset.page = name;
   if (window.fmNavRedraw) window.fmNavRedraw();
-  history.replaceState(null, "", `${location.pathname}${name === "messages" ? "?messages" : ""}${location.hash}`);
+  history.replaceState(null, "", `${location.pathname}${name === "comms" ? "?comms" : ""}${location.hash}`);
   if (name === "map") map.resize();
   shownCount = -1;
   renderMessages();
 }
-// The header's Map and Messages links switch the view here, without loading the page again.
+// The header's Map and Comms links switch the view here, without loading the page again.
 $("fm-bar").addEventListener("click", (e) => {
   const a = e.target.closest && e.target.closest("a[data-page]");
-  if (!a || (a.dataset.page !== "map" && a.dataset.page !== "messages") || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (!a || (a.dataset.page !== "map" && a.dataset.page !== "comms") || e.ctrlKey || e.metaKey || e.shiftKey) return;
   e.preventDefault();
   showView(a.dataset.page);
 });
@@ -2099,7 +2099,7 @@ $("display-name").onchange = () => {
 };
 /** Asks for the Display Name: messages and My Location need it. */
 function askName() {
-  showView("messages");
+  showView("comms");
   $("name-hint").textContent = "Enter a Display Name first.";
   $("display-name").focus();
 }
@@ -2172,7 +2172,7 @@ function onLive(l) {
 renderLiveSwitches();
 renderRouteSwitches();
 showTab(tab);
-if (view === "messages") { view = "map"; showView("messages"); }
+if (view === "comms") { view = "map"; showView("comms"); }
 $("add-me").hidden = true;            // until the server says location sharing is enabled
 live = startLive(onLive);
 if (state.myLocation && cleanText(state.displayName, MAX_NAME)) live.setLocation({ lat: state.myLocation.lat, lon: state.myLocation.lng }, state.displayName);

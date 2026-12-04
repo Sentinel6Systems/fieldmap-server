@@ -49,7 +49,7 @@ Every page has the same header:
 | Tab | What it is for |
 |---|---|
 | **Map** | The map: view, draw, plan routes, share, print. |
-| **Messages** | Short messages with the devices on this server. Shows the number of unread messages. |
+| **Comms** | Messages with the devices on this server (the app has the same name for it). Shows the number of unread messages. |
 | **User Guide** | This guide, on the server. |
 | **Admin** | Pages for whoever runs the server: **Remote Access**, **Services**, **Devices** and **Map Builder**. The row with these stays in view when the page scrolls. |
 
@@ -491,8 +491,8 @@ own app or browser.
 1. **On the server:** **Admin** › **Services**, then **Enable** under **Location Sharing and Messages**.
    **Active Devices** lists who is sharing now.
 2. **In the app:** **Menu** › **Location Sharing**, enter a **Display Name**, and press **Start Sharing**.
-3. **In a browser:** open **Messages**, enter a **Display Name**, then press **Set My Location** in the map's
-   **Layers** tab and tap where you are (drag the diamond to move it). **Stop Sharing** on the Messages page takes it off.
+3. **In a browser:** open **Comms**, enter a **Display Name**, then press **Set My Location** in the map's
+   **Layers** tab and tap where you are (drag the diamond to move it). **Stop Sharing** on the Comms page takes it off.
 4. **To share an item,** tick **Share with All Devices** in its row (on the map) or its panel (in the app). While
    location sharing is on, new items you draw in the browser are shared straight away. Unticking takes the item
    off all devices and keeps it in your browser; deleting a shared item removes it everywhere.
@@ -529,7 +529,8 @@ get the new key before it can share over the mesh again.
 Short text messages between the devices and browsers on this server. They need **Location Sharing and Messages**
 enabled on the server (Admin › Services). Nobody has to share their own location to send messages.
 
-1. Open **Messages** in the header. Enter a **Display Name** the first time.
+1. Open **Comms** in the header (its older address, `/map/?messages`, still opens it). Enter a **Display Name** the first
+   time: it is your name in all of Comms. **Messages** is the part of Comms under it.
 2. Choose the conversation: **Group (Private)** goes to everybody on this server; or pick one active device for a
    direct message.
 3. Type up to 140 characters in **Message** and press **Send** (or Enter).
@@ -749,13 +750,13 @@ Also keep `.env`, and keep the server's address and any Access Code on paper.
 | The server's pages don't open. | Check the device is on the local network, the address is right, and the server is on. After a restart, wait a few minutes. |
 | The map is empty or gray. | Move to a region the server has. A new server has no maps: build some first. |
 | A tab shows **Unavailable**. | That service is stopped. Restart the server. If it stays, check `systemctl status fieldmap-admin` (Map Builder) or `fieldmap-remote` (Remote Access, Devices). |
-| **Messages** shows **Unavailable**, or the app can't send messages. | Enable **Location Sharing and Messages** (Admin › Services). |
+| **Comms** shows **Unavailable**, or the app can't send messages. | Enable **Location Sharing and Messages** (Admin › Services). |
 | **Remote Access**, **Services** or **Devices** won't open. | These pages only open from the local network. |
 | **Print** does nothing. | The browser blocked the print window. Use **Download PDF** and print the file. |
 | An atlas stops or the browser closes. | Use a laptop or desktop, a smaller atlas, or **Standard** quality. |
 | My drawings on the map are gone. | Items you didn't share are kept only in the browser that made them. Use the same browser, or import your exported file. |
 | A route has dashed straight legs. | No way was found for those legs. Check the server has **Routing Data** for the area, and add points closer together (see [Routes](#routes)). |
-| **Messages** says the server has no messages, or sharing is disabled. | Run the installer again after an update, and enable Location Sharing on the Devices page. |
+| **Comms** says the server has no messages, or sharing is disabled. | Run the installer again after an update, and enable Location Sharing on the Devices page. |
 | A build stops with a disk space message. | Free some space, or select fewer regions or layers. Starting the same build again resumes it. |
 | The app can't pair. | Enable Remote Connectivity (Admin › Remote Access), then press **Add Device** on Admin › Devices and use the new code within 10 minutes. |
 | The join code is refused. | It is valid for 10 minutes and one device. Press **Add Device** for a new one. After five incorrect codes, the device must wait 10 minutes. |
