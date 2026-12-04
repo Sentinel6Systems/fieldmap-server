@@ -73,6 +73,16 @@ After that, the maps work with no internet.
    terrain tools), extra map features, **Routing Data** (needed for routes along roads and trails), and US
    government data for regions in the United States. Press **?** beside a line to read about it. Under **Terrain
    Resolution**, choose **Standard (All Regions)**, or **High (United States)** for the sharper USGS terrain.
+   Under a layer that is installed, a line in small type says what its file holds, read from the file itself (so it
+   stays true after you change the options, and for a file copied in): for **Contour Lines** and **Hillshade** the
+   elevation data (**10 m USGS, with 30 m satellite data where USGS has none**, or **30 m satellite**), for contour
+   lines the interval (**Interval 40 ft, index lines every 200 ft**, or **20 m** and **100 m**), and the **Highest
+   zoom**; for **Very High Resolution Area** that it is **1 m USGS lidar**, its size and the center of the area; for
+   **Elevation Data** the same data line; for **Base Map** the date of its OpenStreetMap data, whether the **World
+   Overview** is in it, and the language of the place names. A layer built before the Map Builder wrote these facts
+   shows what its file already says (for example the elevation data and the interval of contour lines, from their
+   attribution and name) and leaves out the rest: the date and language of an older base map, for example, appear
+   after its next build.
 4. **Storage and Build Time.** The page compares the space the build needs with the free space on the server. It
    won't start a build that doesn't fit. It also says how much space the finished maps take, and the downloaded source
    data the server keeps for later builds; **Storage Breakdown** lists each item with a total.

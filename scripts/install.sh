@@ -298,7 +298,7 @@ else
         changed "$UNIT"
     fi
     $SUDO systemctl enable -q fieldmap-admin
-    SUM="$(sum_of "$UNIT" scripts/admin.sh tools/admin-server.py tools/updater.py tools/pause-services.py .env)"
+    SUM="$(sum_of "$UNIT" scripts/admin.sh tools/admin-server.py tools/updater.py tools/layerfacts.py tools/pause-services.py .env)"
     if [ "$SUM" != "$(stamp fieldmap-admin)" ] || ! systemctl is-active -q fieldmap-admin; then
         $SUDO systemctl restart fieldmap-admin
         changed "restarted fieldmap-admin"

@@ -2,6 +2,14 @@
 
 ## Since v1.0.0
 
+- **The Map Builder says what level of detail each installed layer holds.** Under "Installed:" in step 2, a line says
+  what the layer's file was built from, so nobody has to ask whether the contour lines came from the 30 m or the
+  10 m elevation data: the elevation data (Contour Lines, Hillshade, Elevation Data), the contour interval and units,
+  the highest zoom, for the Very High Resolution Area that it is 1 m USGS lidar and its size and center, and for the
+  Base Map the date of its OpenStreetMap data, the World Overview and the label language. It is read from the file
+  itself (`tools/layerfacts.py`), not from the options, so it stays true after they change and for a file copied
+  in. New builds write `fieldmap:*` rows into the file (`dem`, `units`, `osm_date`, `language`, `world`); files from
+  before are read for what they already say (attribution, name, tile fields, zoom, bounds) and nothing is guessed.
 - **Clear All and range cards.** **Clear All** in the map's Markers tab never deleted range cards; the guide, the
   button's tooltip, the **Range Cards** heading and the "Nothing to clear" message now say so, and name the ✕ on a
   range card's row as the way to delete one.

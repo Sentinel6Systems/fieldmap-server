@@ -108,6 +108,7 @@ label { font-weight: 600; display: block; margin: 10px 0 4px; }
 .layers .what span { color: var(--muted); }
 .layers .now { text-align: right; font-size: 14px; color: var(--muted); max-width: 300px; }
 .layers .now b { color: var(--ink); }
+.layers .now .facts-line { font-size: 13px; margin-top: 2px; }
 .layers .helptext, .layers .size { grid-column: 1 / -1; margin-left: 32px; }
 .layers .size { font-size: 14px; color: var(--muted); }
 @media (max-width: 600px) {

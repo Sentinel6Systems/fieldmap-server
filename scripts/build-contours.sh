@@ -146,6 +146,7 @@ fi
 # without it tile-join leaves out every tile where the two together are larger.
 tile-join -q -pk -f -o "$OUT_DIR/contours.mbtiles" -n "Contours ($UNITS)" "${JOIN[@]}"
 
+stamp_layer "$OUT_DIR/contours.mbtiles" "dem=$DEM_SOURCE" "units=$UNITS"
 report_work_space "$CELLS_DIR" "$OUT_DIR/contours.mbtiles"
 rm -rf "$WORK_DIR" "$CELLS_ROOT"
 echo "Done. Output: data/contours.mbtiles (units: $UNITS)"

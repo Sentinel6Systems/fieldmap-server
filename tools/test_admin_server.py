@@ -75,6 +75,27 @@ class AdminServerTest(AdminServerBase):
         self.assertTrue(now["present"])
         self.assertNotIn("names", now)                         # "built outside the Map Builder"
 
+    def test_installed_layers_say_what_their_files_hold(self):
+        import sqlite3
+        path = os.path.join(self.data, "contours.mbtiles")
+        db = sqlite3.connect(path)
+        db.execute("CREATE TABLE metadata (name text, value text)")
+        db.executemany("INSERT INTO metadata VALUES (?, ?)", [("name", "Contours (ft)"), ("attribution", "USGS 3D Elevation Program; Copernicus DEM (c) ESA"), ("maxzoom", "14")])
+        db.commit()
+        db.close()
+        facts = self.m.layers_status()["contours"]["facts"]
+        self.assertEqual(["Elevation data: 10 m USGS, with 30 m satellite data where USGS has none", "Interval 40 ft, index lines every 200 ft", "Highest zoom: 14"], facts)
+        # From the file, not from the record or the options: a file copied in says the same.
+        self.m.write_json(self.m.STATE, {"contours": {"names": ["Delaware"], "built": 1, "options": {"terrain": "30m"}}})
+        self.assertEqual(facts, self.m.layers_status()["contours"]["facts"])
+        # No file, a placeholder, a file that is not a database: no facts, and no error.
+        self.assertEqual([], self.m.layers_status()["hillshade"]["facts"])
+        with open(os.path.join(self.data, "hillshade.mbtiles"), "w") as f:
+            f.write("not a database " * 20)
+        self.assertEqual([], self.m.layers_status()["hillshade"]["facts"])
+        os.makedirs(os.path.join(self.data, "routing"))
+        self.assertEqual([], self.m.layers_status()["routing"]["facts"])
+
     def test_installed_names_of_an_older_record(self):
         path = os.path.join(self.data, "basemap.mbtiles")
         with open(path, "wb") as f:

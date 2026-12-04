@@ -113,6 +113,7 @@ python3 "$REPO_DIR/tools/hillshade-tiles.py" --outline "$WORK_DIR/box.geojson" \
     --attribution "USGS 3D Elevation Program" \
     "$WORK_DIR/hillshade.tif" "$OUT_DIR/hillshade-detail.mbtiles"
 
+stamp_layer "$OUT_DIR/hillshade-detail.mbtiles" dem=usgs1m
 report_work_space "$WORK_DIR" "$OUT_DIR/hillshade-detail.mbtiles"
 rm -rf "$WORK_DIR"
 echo "Done. Output: data/hillshade-detail.mbtiles (zoom $((BASE_ZOOM + 1))-$DETAIL_MAXZOOM)"

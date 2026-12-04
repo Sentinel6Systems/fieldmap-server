@@ -250,6 +250,7 @@ build_basemap() {
     shift 2
     if [ "${WORLD:-no}" != yes ]; then
         run_planetiler "$osm" "${OUT_SUB}basemap.mbtiles" "$memory" "$@"
+        stamp_basemap "$DATA_DIR/${OUT_SUB}basemap.mbtiles" "$osm" no
         return
     fi
     local world language=()
@@ -267,6 +268,23 @@ build_basemap() {
     merge_world_tiles "$DATA_DIR/$world" "$DATA_DIR/region-z9-14.mbtiles" \
         "$OUT_DIR/basemap.mbtiles"
     rm -f "$DATA_DIR/region-z9-14.mbtiles"
+    stamp_basemap "$OUT_DIR/basemap.mbtiles" "$osm" yes
+}
+
+# What the base map holds: the date of its OpenStreetMap data (data/sources/<name>.osm.date, which
+# merge-osm.sh writes), whether the World Overview is in it, and the label language.
+# Arguments: FILE OSM_FILE_NAME WORLD(yes|no)
+stamp_basemap() {
+    local file="$1" osm="$2" world="$3" facts=("world=$3" "language=${LANGUAGE:-all}") date
+    date="$(cat "$DATA_DIR/sources/${osm%.osm.pbf}.osm.date" 2>/dev/null || true)"
+    [ -z "$date" ] || facts+=("osm_date=$date")
+    stamp_layer "$file" "${facts[@]}"
+}
+
+# Writes what a finished layer file holds into its metadata (tools/layerfacts.py), for the Map Builder's
+# "Installed:" line. Never fails a build. Arguments: FILE name=value ...
+stamp_layer() {
+    python3 "$REPO_DIR/tools/layerfacts.py" stamp "$@" || true
 }
 
 # Stop at once, before the region is built, when the world layer file that a build is about to

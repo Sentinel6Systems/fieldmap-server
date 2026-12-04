@@ -83,6 +83,9 @@ else
     osmium merge --overwrite -o "$OUT_FILE" "${INPUTS[@]}"
 fi
 
+# The date of the oldest extract (when it was downloaded), for the base map's "Installed:" line.
+date -u -d "@$(stat -c %Y "${INPUTS[@]}" | sort -n | head -1)" +%F > "${OUT_FILE%.osm.pbf}.osm.date" 2>/dev/null || true
+
 echo "Data bounding box (this reads the whole file, allow a minute):"
 osmium fileinfo -e -g data.bbox "$OUT_FILE" || true
 echo "Done. Output: $OUT_FILE"

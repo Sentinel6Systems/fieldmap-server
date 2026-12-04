@@ -87,6 +87,7 @@ python3 "$REPO_DIR/tools/elevation-tiles.py" --outline "$WORK_DIR/outline/outlin
     --source "$SOURCE" --source-date "$SOURCE_DATE" --attribution "$ATTRIBUTION" \
     "${DEMS[@]}" "$OUT_DIR/elevation.mbtiles"
 
+stamp_layer "$OUT_DIR/elevation.mbtiles" "dem=$DEM_SOURCE"
 report_work_space "$WORK_DIR" "$OUT_DIR/elevation.mbtiles"
 rm -rf "$WORK_DIR"
 echo "Done. Output: data/elevation.mbtiles (zoom $MINZOOM-$MAXZOOM)"

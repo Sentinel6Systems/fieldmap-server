@@ -504,6 +504,9 @@ function drawLayers() {
     if (now && now.present) state.append("Installed: ", el("b", { textContent: now.names ? now.names.join(", ") : "built outside the Map Builder" }),
       now.built ? ` (${day(now.built)}, ${gb(now.size_gb)})` : ` (${gb(now.size_gb)})`);
     else state.textContent = "Not Installed";
+    // What the installed file holds (its elevation data, contour interval, the date of its map data...): read
+    // from the file by the server, so it is true after the options change and for a file copied in.
+    if (now && now.present && now.facts && now.facts.length) state.append(el("div", { className: "facts-line", textContent: now.facts.join(" · ") }));
     const li = el("li", {}, el("label", {}, box, what), state, help);
     if (item && ticked.has(L.key)) li.append(el("div", { className: "size", textContent: `Size after the build: ${item.kept_gb < 0.05 ? "under 50 MB" : "about " + gb(item.kept_gb)}.` + (now && now.present ? " It replaces the installed layer." : "") }));
     else if (now && now.present && !ticked.has(L.key)) li.append(el("div", { className: "size", textContent: "Not selected. The installed layer does not change." }));

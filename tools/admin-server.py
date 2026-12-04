@@ -125,6 +125,10 @@ _spec.loader.exec_module(pause_services)
 _spec = importlib.util.spec_from_file_location("updater", os.path.join(ROOT, "tools", "updater.py"))
 updater = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(updater)
+# What each installed layer holds (30 m or 10 m elevation data, the contour interval...), read from its file.
+_spec = importlib.util.spec_from_file_location("layerfacts", os.path.join(ROOT, "tools", "layerfacts.py"))
+layerfacts = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(layerfacts)
 PAUSE_HELPER = os.environ.get("FIELDMAP_PAUSE_HELPER", "/usr/local/lib/fieldmap-server/pause-services")
 PAUSE_STATE = os.environ.get("FIELDMAP_PAUSE_STATE", pause_services.STATE)
 
@@ -954,7 +958,9 @@ def layers_status():
         record = state.get(key, {})
         if not still_built(record, layer_mtime(key)):
             record = {}
-        out[key] = {"present": present, "size_gb": round(size / 1024 ** 3, 2), **record}
+        # Read from the file itself, not from the record or the options: true for a file copied in too.
+        about = layerfacts.describe(key, path) if present and not os.path.isdir(path) else []
+        out[key] = {"present": present, "size_gb": round(size / 1024 ** 3, 2), "facts": about, **record}
     return out
 
 

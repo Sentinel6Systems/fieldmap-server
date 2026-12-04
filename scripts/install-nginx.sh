@@ -326,7 +326,7 @@ else
         changed "/etc/systemd/system/fieldmap-admin.service"
     fi
     systemctl enable -q fieldmap-admin.service
-    SUM="$(sum_of /etc/systemd/system/fieldmap-admin.service scripts/admin.sh tools/admin-server.py tools/updater.py tools/pause-services.py .env)"
+    SUM="$(sum_of /etc/systemd/system/fieldmap-admin.service scripts/admin.sh tools/admin-server.py tools/updater.py tools/layerfacts.py tools/pause-services.py .env)"
     if [ "$SUM" != "$(stamp fieldmap-admin)" ] || ! systemctl is-active -q fieldmap-admin; then
         systemctl restart fieldmap-admin.service
         changed "restarted fieldmap-admin"

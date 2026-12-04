@@ -90,6 +90,7 @@ python3 "$REPO_DIR/tools/hillshade-tiles.py" --outline "$WORK_DIR/outline/outlin
     --attribution "$ATTRIBUTION" \
     "${HILLSHADES[@]}" "$OUT_DIR/hillshade.mbtiles"
 
+stamp_layer "$OUT_DIR/hillshade.mbtiles" "dem=$DEM_SOURCE"
 report_work_space "$WORK_DIR" "$OUT_DIR/hillshade.mbtiles"
 rm -rf "$WORK_DIR"
 echo "Done. Output: data/hillshade.mbtiles"
