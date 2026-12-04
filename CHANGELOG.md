@@ -2,6 +2,15 @@
 
 ## Since v1.0.0
 
+- **Software Update under Admin.** **Admin** › **Software Update** shows the installed version and **Update Now**,
+  which fetches origin, fast-forwards the clone (`--ff-only`, as the clone's owner: it never discards a change and
+  stops on a changed or diverged clone) and runs the installer the server was installed with (`install.sh`, or
+  `install-nginx.sh` beside the machine's own nginx), with progress, the new version or the log's last lines, and
+  surviving the services' restart. The press carries nothing: it touches one file, a path unit starts a root oneshot
+  that runs a root-owned copy of `tools/updater.py` with the clone fixed in it (`scripts/update-setup.sh`); no sudo
+  rule, no port. A map build or Free Up Storage and an update refuse each other. The first install that carries this
+  is done by hand once. `install.sh` may now run as root when `fieldmap-update.service` says so
+  (`FIELDMAP_UPDATE_RUN=1`). See "Software Update" in `docs/how-it-works.md`.
 - **Map Builder: Clear All regions.** The page keeps the regions of the last visit, and the only way to start a new
   selection was to press the × on every region. **Clear All**, beside **Selected Regions** (shown only while a
   region is selected), empties the selection in one press. It changes nothing that is installed or downloaded.

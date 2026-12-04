@@ -12,6 +12,8 @@ ADMIN_PORT is set). It serves admin/ (the page), ui/ (the look every page shares
   POST /api/estimate   space and time a selection needs      {regions, layers, options}
   POST /api/build      start a build                          {regions, layers, options, pause_ok}
   POST /api/cancel     stop the running build
+  GET  /api/update     Software Update: the installed version, whether origin has more, the update's state
+  POST /api/update     press Update Now: touch the request file (the body is not read)
   GET  /api/log?from=N the build's output from byte N
   POST /api/login      {pin} -> a session cookie (only when ADMIN_PIN is set)
 
@@ -32,6 +34,12 @@ meant for a network you trust. Whoever can open it can start a build that takes 
 replaces the maps; ADMIN_PIN=<code> makes it ask for that code first, and ADMIN_HOST=127.0.0.1
 keeps it to the device itself. Requests only choose from the bundled region list and fixed
 options: nothing a browser sends reaches a command line as text.
+
+Software Update (update.html, tools/updater.py) is the one thing here that ends in root running a
+program, so it is built to take nothing from a request: the POST only touches data/admin/update-request.
+systemd (fieldmap-update.path) then starts fieldmap-update.service, which runs a root-owned copy of
+updater.py (scripts/update-setup.sh) with the clone, its owner and the data folder fixed in it.
+docs/how-it-works.md has the whole path.
 """
 import fcntl
 import glob
@@ -40,6 +48,7 @@ import importlib.util
 import json
 import math
 import os
+import pwd
 import re
 import secrets
 import shutil
@@ -113,6 +122,9 @@ with open(os.path.join(STATIC, "regions.json")) as _f:
 _spec = importlib.util.spec_from_file_location("pause_services", os.path.join(ROOT, "tools", "pause-services.py"))
 pause_services = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pause_services)
+_spec = importlib.util.spec_from_file_location("updater", os.path.join(ROOT, "tools", "updater.py"))
+updater = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(updater)
 PAUSE_HELPER = os.environ.get("FIELDMAP_PAUSE_HELPER", "/usr/local/lib/fieldmap-server/pause-services")
 PAUSE_STATE = os.environ.get("FIELDMAP_PAUSE_STATE", pause_services.STATE)
 
@@ -470,6 +482,8 @@ def start_cleanup():
     job = job_status()
     if (job and job["state"] == "running") or CLEANING["running"]:
         raise BadRequest("A build is in progress. Delete the downloaded data when it is complete.")
+    if update_busy():
+        raise BadRequest("A software update is running. Delete the downloaded data when it has finished.")
     lock = build_lock()
     if lock is None:
         raise BadRequest("A build started on the server's command line is in progress. "
@@ -964,6 +978,73 @@ def web_port():
         return 80
 
 
+# ---------- Software Update ----------
+
+# When this page last touched the request file (a run that has not started yet shows as "requested").
+UPDATE_REQUESTED = {"at": None}
+
+
+def update_config():
+    return updater.Config(ROOT, pwd.getpwuid(os.stat(ROOT).st_uid).pw_name, DATA, drop=[])
+
+
+def update_building():
+    """Why an update cannot start now (a build or Free Up Storage holds the build lock), or None."""
+    job = job_status()
+    if (job and job["state"] == "running") or CLEANING["running"]:
+        return "A map build, or Free Up Storage, is running. Update when it has finished."
+    if build_locked():
+        return "A build started on the server's command line is running. Update when it has finished."
+    return None
+
+
+def update_busy():
+    """True while an update has been asked for or is running (a build then does not start)."""
+    return updater.busy(updater.state_of(update_config(), UPDATE_REQUESTED["at"])[0])
+
+
+def update_status():
+    cfg = update_config()
+    git = updater.Git(ROOT)
+    state, run = updater.state_of(cfg, UPDATE_REQUESTED["at"])
+    out = {"installed": updater.installed(), "version": updater.version(git), "state": state, "busy": updater.busy(state),
+           "step": run.get("step", ""), "message": run.get("message", ""), "started": run.get("started"), "finished": run.get("finished"),
+           "from": run.get("from"), "to": run.get("to"), "now": time.time(),
+           "log": updater.log_tail(cfg) if state != "idle" else [],
+           "by_hand": ("git pull --ff-only && sudo ./scripts/install-nginx.sh" if setting("FIELDMAP_NGINX_DIR")
+                       else "git pull --ff-only && ./scripts/install.sh")}
+    out.update(branch="", upstream="", ahead=0, behind=0, changed=[], problem=None, checked=None)
+    if out["version"]:
+        found = updater.assess(git)
+        out.update({k: found[k] for k in ("branch", "upstream", "ahead", "behind", "changed", "problem")})
+        out["checked"] = updater.checked_at(git)
+    blocked = None
+    if not out["installed"]:
+        blocked = "Software Update is not set up on this server yet."
+    elif not out["version"]:
+        blocked = "This server's software is not a git clone, so it cannot update itself."
+    elif out["busy"]:
+        blocked = None
+    else:
+        blocked = out["problem"] or update_building()
+    out["blocked"] = blocked
+    out["can_start"] = out["installed"] and bool(out["version"]) and not out["busy"] and blocked is None
+    return out
+
+
+def start_update():
+    """Update Now: touch the request file. Call with LOCK held. Nothing of the request is read."""
+    if update_busy():
+        raise BadRequest("An update is already running.")
+    status = update_status()
+    if not status["can_start"]:
+        raise BadRequest(status["blocked"] or "The update cannot start now.")
+    os.makedirs(ADMIN, exist_ok=True)
+    UPDATE_REQUESTED["at"] = time.time()           # before the file: the helper's start is then after it
+    with open(update_config().request_file, "w") as f:
+        f.write(f"{UPDATE_REQUESTED['at']}\n")
+
+
 # ---------- the web server ----------
 
 SESSIONS, TRIES = set(), []
@@ -1024,6 +1105,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})
             return self.send(200, cleanup_status())
+        if url.path == "/api/update":
+            if not self.signed_in():
+                return self.send(401, {"error": "pin"})
+            return self.send(200, update_status())
         if url.path == "/api/log":
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})
@@ -1072,6 +1157,10 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     start_cleanup()
                 return self.send(200, {"ok": True})
+            if url.path == "/api/update":
+                with LOCK:
+                    start_update()
+                return self.send(200, {"ok": True})
             if url.path in ("/api/estimate", "/api/build"):
                 regions, layers, options = check_selection(body)
                 est = estimate(regions, layers, options)
@@ -1083,6 +1172,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise BadRequest("A build is already in progress.")
                     if CLEANING["running"]:
                         raise BadRequest("Free Up Storage is deleting files. Start the build when it has finished.")
+                    if update_busy():
+                        raise BadRequest("A software update is running. Start the build when it has finished.")
                     if build_locked():
                         raise BadRequest("A build started on the server's command line is in progress. "
                                          "Start this build when it is complete.")

@@ -179,3 +179,11 @@ dialog ul { padding-left: 20px; }
 .notice.warn { border-left-color: var(--warn); }
 .notice.warn h3 { color: var(--warn); }
 .notice p { margin: 4px 0; }
+
+/* Software Update (update.html) */
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 8px 0 12px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+pre.code { font: 14px var(--mono); background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; overflow-x: auto; }
+#log-box summary { cursor: pointer; margin-top: 8px; font-weight: 600; }
+#log-box pre { max-height: 320px; overflow: auto; font: 12.5px var(--mono); background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; white-space: pre-wrap; }

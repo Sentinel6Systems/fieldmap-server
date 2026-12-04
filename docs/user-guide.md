@@ -649,7 +649,31 @@ example `https://netbird.example.com`) in **Management URL** before you press **
 
 ## Update the server
 
-On the server:
+**From the Admin pages:** open **Admin** › **Software Update**. It shows the installed version (the short code of the
+newest change, and its date) and one button, **Update Now**. Pressing it:
+
+1. asks origin (the place the software came from) for anything new;
+2. brings the new files in, only when that is a plain step forward (`git pull --ff-only`: nothing is merged, reset
+   or discarded);
+3. runs the installer the server was installed with, which rebuilds what changed and restarts the services.
+
+The page shows the step it is in and, at the end, the new version, or what went wrong with the last lines of the
+log. The services restart during an update, so the page may be unavailable for a moment; it carries on by itself.
+If the installer fails after the new files came in, fix what the log says and press **Update Now** again: it runs
+the installer again.
+
+**Update Now stops, and says so,** when files of the software were changed on the server (it never discards
+changes: save or undo them first), when the server's copy has changes that are not on origin and origin has new ones
+(update it by hand), when origin cannot be reached, or when a map build or **Free Up Storage** is running (and a
+build does not start while an update runs). A second press while an update runs is refused. If an **Access Code**
+is set, the page asks for it like the Map Builder does.
+
+**The first time, update by hand.** A server gets **Software Update** from the installer, so the update that brings
+it is done on the server (below); from then on **Update Now** does it. Until then the page says **Not Set Up Yet** and
+shows the command. A server without systemd, one set up with `--no-builder` (it has no Admin pages), and one whose
+software was not copied with git have no **Software Update**: update them by hand.
+
+**By hand,** on the server:
 
 ```bash
 cd <repo-dir>

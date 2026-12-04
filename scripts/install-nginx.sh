@@ -326,13 +326,16 @@ else
         changed "/etc/systemd/system/fieldmap-admin.service"
     fi
     systemctl enable -q fieldmap-admin.service
-    SUM="$(sum_of /etc/systemd/system/fieldmap-admin.service scripts/admin.sh tools/admin-server.py tools/pause-services.py .env)"
+    SUM="$(sum_of /etc/systemd/system/fieldmap-admin.service scripts/admin.sh tools/admin-server.py tools/updater.py tools/pause-services.py .env)"
     if [ "$SUM" != "$(stamp fieldmap-admin)" ] || ! systemctl is-active -q fieldmap-admin; then
         systemctl restart fieldmap-admin.service
         changed "restarted fieldmap-admin"
     fi
     stamp_save fieldmap-admin "$SUM"
     echo "The Map Builder runs as a service (fieldmap-admin), as user $BUILD_USER."
+    # Software Update (Admin pages): a button that pulls and runs this script again, as root, through
+    # a unit that only the page's request file starts.
+    ./scripts/update-setup.sh || echo "WARNING: Software Update is not set up (see above). Everything else works." >&2
 fi
 
 echo "== nginx ($NGINX_DIR)"

@@ -27,6 +27,49 @@ the same scripts as by hand.
   (about 0.35 to 0.5 GB per 1° cell) and the contour lines' working room; when it is most of the total, the page
   says what the standard terrain would need.
 
+## Software Update
+
+**Admin** › **Software Update** (`admin/update.html`, `tools/admin-server.py`, `tools/updater.py`) pulls the clone
+and runs the installer from a button. The button ends in root running an installer, so what can reach it is small:
+
+1. **The press carries nothing.** `POST /api/update` is a JSON request like the others (same sign-in as the Map
+   Builder: the Access Code when one is set; same sender check) and its body is never read. The page only touches
+   `<data>/admin/update-request` (the Map Builder's own folder). It is refused while an update runs, while a build
+   or Free Up Storage holds the build lock, and when the clone has changes of its own or has diverged.
+2. **A path unit starts a fixed service.** `fieldmap-update.path` watches that one file and starts
+   `fieldmap-update.service`, a root oneshot with one `ExecStart`:
+   `python3 /usr/local/lib/fieldmap-server/update-run run`. There is no sudo rule, no listening port, no change to
+   the firewall, and the web page does not run as root.
+3. **The program is a root-owned copy.** `scripts/update-setup.sh` (run by both installers, as root) writes
+   `tools/updater.py` there with the clone, its owner and the data folder fixed in it, mode 755, owned by root. It is
+   self-contained (standard library only), so root imports nothing from a folder that someone else can write, and an
+   update that replaces files in the clone cannot change the running copy; the installer makes a new copy when it
+   ends. The unit files are root's, in `/etc/systemd/system/`.
+4. **The run chooses everything itself.** It takes the build lock first (the lock builds and Free Up Storage hold, so
+   they and an update refuse each other), then runs `git fetch` and `git merge --ff-only @{u}` as the clone's owner
+   (`runuser`, with the owner's home: never as root, so the clone's own git settings and hooks run as the owner), and
+   stops on a dirty clone (tracked files changed), a diverged one, no branch or no upstream. The installer is the one
+   `.env` names: `scripts/install-nginx.sh` when `FIELDMAP_NGINX_DIR` is set, else `scripts/install.sh` (with
+   `--no-remote` when remote access was left out). No address, branch or path comes from the request.
+5. **Status and log are root's.** The run writes `status.json` and `log` in `/var/lib/fieldmap-server/update/`, a
+   folder only root can write in. The data folder belongs to the Map Builder's user, so root writes nothing there
+   (but the lock file, opened without following links). The page reads them; the page's "running" also needs
+   systemd to say the service is active, so an update that was cut short shows as interrupted.
+
+What this does not change: the account that owns the clone is already trusted like root on these machines (it is in
+the `docker` group, and it runs the installer with sudo by hand), and an update runs code from origin as root, as a
+`sudo ./scripts/install.sh` after a `git pull` does. The path above keeps a *browser* from choosing anything.
+
+`scripts/install.sh` refuses to run as root, because it is meant to be run by the clone's owner, who asks sudo for the
+steps that need it. The unit sets `FIELDMAP_UPDATE_RUN=1`, which lets it run as root; the steps that write the
+clone's own files then run as the owner (`as_owner`, a no-op for the owner), as `install-nginx.sh` always did.
+
+Install types: a PC or a Raspberry Pi with `install.sh` (Docker web front), and a server beside the machine's own
+nginx with `install-nginx.sh`, both with systemd and the Map Builder. A server without systemd, set up with
+`--no-builder`, or without a git clone, has no Software Update: the page is not there, and the guide says to update by
+hand. Tests: `tools/test_updater.py` (version, dirty and diverged clones, the run against a throwaway origin, the
+lock, the installed copy) and `tools/test_admin_server.py` (the page's side).
+
 ## Terrain analysis
 
 The print tool's terrain tools run in the browser, in a web worker, from the server's elevation tiles

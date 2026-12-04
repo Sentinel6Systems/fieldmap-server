@@ -44,6 +44,14 @@ sudo systemctl enable --now fieldmap-admin
 
 To make the page ask for a code, set `ADMIN_PIN=<code>` in `.env` and restart the service.
 
+## Software Update
+
+`./scripts/update-setup.sh` (run by both installers, as root) installs a root-owned copy of `tools/updater.py` at
+`/usr/local/lib/fieldmap-server/update-run`, `fieldmap-update.path` (it watches `<data>/admin/update-request`, which the
+Software Update page touches) and `fieldmap-update.service` (a root oneshot that runs the copy: `git pull --ff-only` as
+the owner of the clone, then the installer). `./scripts/update-setup.sh remove` takes them away again (`install.sh
+--no-builder` does). See `docs/how-it-works.md`, "Software Update".
+
 ## Remote access for the Android app
 
 `./scripts/remote.sh setup` (run by the installers) installs these with this folder and its owner filled in:

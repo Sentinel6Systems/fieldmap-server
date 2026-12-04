@@ -1,0 +1,12 @@
+# Software Update (Admin > Software Update): the page touches this file when Update Now is pressed,
+# and this starts fieldmap-update.service. Nothing in the file is read; it is only a signal.
+# Installed by scripts/update-setup.sh (run by the installers), which fills in the data folder.
+[Unit]
+Description=fieldmap-server software update, asked for on the Software Update page
+
+[Path]
+PathChanged=/opt/fieldmap-server/data/admin/update-request
+Unit=fieldmap-update.service
+
+[Install]
+WantedBy=paths.target

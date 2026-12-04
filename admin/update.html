@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software Update</title>
+<link rel="stylesheet" href="fieldmap.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="fm-plate">
+
+<header class="fm-bar" id="fm-bar" data-page="update"></header>
+<script src="nav.js"></script>
+
+<header class="top">
+  <div>
+    <h1>Software Update</h1>
+    <p class="lead">Bring this server's own software up to date: the maps, the Map Builder and the services that devices use.</p>
+  </div>
+</header>
+
+<!-- PIN -->
+<section class="card narrow" id="login" hidden>
+  <h2>Access Code</h2>
+  <p>Enter the Access Code to update this server.</p>
+  <form id="login-form">
+    <label for="pin">Access Code</label>
+    <input id="pin" inputmode="numeric" autocomplete="off" autofocus>
+    <button class="primary" type="submit">Continue</button>
+    <p class="error" id="login-error" role="alert"></p>
+  </form>
+</section>
+
+<main id="update" hidden>
+
+<section class="card" id="version-card">
+  <h2>Installed Version</h2>
+  <dl class="facts" id="version"></dl>
+  <p id="origin"></p>
+  <p class="error" id="blocked" role="alert"></p>
+  <div class="row">
+    <button class="primary big" id="go" disabled>Update Now</button>
+  </div>
+  <p class="quiet" id="what"></p>
+</section>
+
+<section class="card" id="progress" hidden>
+  <h2 id="progress-title"></h2>
+  <p id="progress-text"></p>
+  <p class="quiet" id="progress-note" hidden>The server restarts its services during an update. This page may be unavailable for a moment, and carries on by itself.</p>
+  <details id="log-box">
+    <summary>Update Log</summary>
+    <pre id="log" tabindex="0"></pre>
+  </details>
+</section>
+
+<section class="card" id="by-hand" hidden>
+  <h2>Not Set Up Yet</h2>
+  <p>This server's software does not have Software Update yet. Update it by hand once, on the server:</p>
+  <pre class="code" id="by-hand-command"></pre>
+  <p class="quiet">After that, <b>Update Now</b> does this for you.</p>
+</section>
+
+</main>
+<script src="update.js"></script>
+</body>
+</html>

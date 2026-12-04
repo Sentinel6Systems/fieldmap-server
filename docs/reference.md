@@ -162,6 +162,14 @@ Map Builder's user run exactly that file with `stop` or `restore` and nothing el
 the list from the repository's `.env`; what it stopped is listed in `/var/lib/fieldmap-server/paused.json` (root's),
 and `restore` starts only what that file lists.
 
+**Software Update.** Admin › Software Update pulls the clone (`git pull --ff-only`) and runs the installer again from a
+button. The installers run `scripts/update-setup.sh`, which installs a copy of `tools/updater.py` owned by root at
+`/usr/local/lib/fieldmap-server/update-run`, `fieldmap-update.path` (it watches `<data>/admin/update-request`, which the page
+touches) and `fieldmap-update.service` (a root oneshot that runs the copy). No sudoers rule and no port; the request
+carries nothing. `scripts/update-setup.sh remove` takes it away (`install.sh --no-builder` does too). The run's status and
+log are in `/var/lib/fieldmap-server/update/` (root's). The details and the reasons are in
+[how it works](how-it-works.md#software-update).
+
 ## Disk space
 
 Building needs much more space than the finished files take. Each build script estimates what its step needs and

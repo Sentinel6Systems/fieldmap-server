@@ -16,7 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SETTINGS = ("PI_MODE", "BUILD_MEMORY", "BUILD_RESERVE_GB", "FIELDMAP_PAUSE_UNITS", "FIELDMAP_DATA")
 
 
-class AdminServerTest(unittest.TestCase):
+class AdminServerBase(unittest.TestCase):
+    """The page's module, loaded against a throwaway folder."""
+
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.root = self.dir.name
@@ -53,6 +55,8 @@ class AdminServerTest(unittest.TestCase):
         with mock.patch.object(self.m.shutil, "disk_usage", return_value=usage):
             return self.m.estimate(*self.m.check_selection(body))
 
+
+class AdminServerTest(AdminServerBase):
     # ---------- Pi mode ----------
 
     # ---------- what is installed ----------
@@ -389,6 +393,103 @@ class AdminServerTest(unittest.TestCase):
             self.assertEqual(0, run(dict(env, FIELDMAP_BUILD_LOCKED="1")).returncode)   # build-region.sh's own steps
         finally:
             lock.close()
+
+
+class SoftwareUpdateTest(AdminServerBase):
+    """The page's side of Software Update: what it shows, when the press is refused, and that the
+    press only touches a file."""
+
+    def setUp(self):
+        super().setUp()
+        t = self.root
+        self.env_git = {**os.environ, "HOME": t, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+                        "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+                        "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        origin, self.clone = os.path.join(t, "origin.git"), os.path.join(t, "clone")
+        self.git(t, "init", "-q", "--bare", "-b", "main", origin)
+        self.git(t, "clone", "-q", origin, self.clone)
+        with open(os.path.join(self.clone, "app.txt"), "w") as f:
+            f.write("one\n")
+        self.git(self.clone, "add", "app.txt")
+        self.git(self.clone, "commit", "-q", "-m", "First")
+        self.git(self.clone, "push", "-q", "origin", "main")
+        self.m.ROOT = self.clone
+        self.m.UPDATE_REQUESTED["at"] = None
+        patcher = mock.patch.object(self.m.updater, "installed", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        state = mock.patch.object(self.m.updater, "STATE_DIR", os.path.join(t, "state"))
+        state.start()
+        self.addCleanup(state.stop)
+        self.m.update_config = lambda: self.m.updater.Config(self.clone, "someone", self.data, os.path.join(t, "state"), drop=[])
+        self.request = os.path.join(self.data, "admin", "update-request")
+
+    def git(self, cwd, *args):
+        done = subprocess.run(["git", "-C", cwd, *args], env=self.env_git, capture_output=True, text=True)
+        self.assertEqual(0, done.returncode, done.stderr)
+
+    def test_it_says_when_update_is_not_set_up_yet(self):
+        with mock.patch.object(self.m.updater, "installed", return_value=False):
+            s = self.m.update_status()
+            self.assertFalse(s["can_start"])
+            self.assertIn("not set up", s["blocked"])
+            with self.assertRaises(self.m.BadRequest):
+                self.m.start_update()
+        self.assertFalse(os.path.exists(self.request))
+
+    def test_the_version_and_the_state_are_shown(self):
+        s = self.m.update_status()
+        self.assertEqual(("First", "main", "origin/main", 0, 0), (s["version"]["subject"], s["branch"], s["upstream"], s["behind"], s["ahead"]))
+        self.assertTrue(s["can_start"])
+        self.assertEqual("idle", s["state"])
+        self.assertIn("./scripts/install.sh", s["by_hand"])
+        self.write_env("FIELDMAP_NGINX_DIR=/etc/nginx/x.d\n")
+        self.m.ROOT = self.clone
+        with open(os.path.join(self.clone, ".env"), "w") as f:
+            f.write("FIELDMAP_NGINX_DIR=/etc/nginx/x.d\n")
+        self.assertIn("install-nginx.sh", self.m.update_status()["by_hand"])
+
+    def test_the_press_touches_one_file_and_a_second_press_is_refused(self):
+        self.m.start_update()
+        self.assertTrue(os.path.exists(self.request))
+        self.assertEqual("requested", self.m.update_status()["state"])
+        self.assertTrue(self.m.update_busy())
+        with self.assertRaises(self.m.BadRequest) as why:
+            self.m.start_update()
+        self.assertIn("already running", str(why.exception))
+
+    def test_a_build_or_free_up_storage_refuses_the_press_and_the_other_way_round(self):
+        with mock.patch.object(self.m, "job_status", return_value={"state": "running"}):
+            with self.assertRaises(self.m.BadRequest) as why:
+                self.m.start_update()
+        self.assertIn("map build", str(why.exception))
+        self.assertFalse(os.path.exists(self.request))
+        self.m.start_update()
+        with self.assertRaises(self.m.BadRequest) as why:
+            self.m.start_cleanup()
+        self.assertIn("software update", str(why.exception))
+
+    def test_changes_of_its_own_refuse_the_press_with_the_reason(self):
+        with open(os.path.join(self.clone, "app.txt"), "w") as f:
+            f.write("edited\n")
+        s = self.m.update_status()
+        self.assertFalse(s["can_start"])
+        self.assertIn("changed on this server", s["blocked"])
+        with self.assertRaises(self.m.BadRequest):
+            self.m.start_update()
+        self.assertFalse(os.path.exists(self.request))
+
+    def test_the_page_never_runs_anything_of_its_own_for_an_update(self):
+        real = self.m.subprocess.Popen
+        with mock.patch.object(self.m.subprocess, "Popen", wraps=real) as popen:
+            self.m.start_update()
+        # Only read-only git (and systemctl is-active) is run by the page: no fetch, merge or installer.
+        self.assertTrue(popen.call_args_list)
+        for call in popen.call_args_list:
+            argv = [str(a) for a in call.args[0]]
+            self.assertIn(argv[0], ("git", "systemctl", "ps", "pgrep"), argv)
+            self.assertFalse({"fetch", "merge", "pull", "checkout", "reset"} & set(argv), argv)
+            self.assertFalse(any("install" in a for a in argv), argv)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 // fieldmap-server: the header every page shares. A page carries
-//   <header class="fm-bar" id="fm-bar" data-page="map|messages|guide|access|services|phones|builder" data-root="<its own folder>"></header>
+//   <header class="fm-bar" id="fm-bar" data-page="map|messages|guide|access|services|phones|builder|update" data-root="<its own folder>"></header>
 // and loads this file right after it. The header shows the name, a link to each page that
 // is there (the current one marked), and a Home button when the site sets one.
 //
@@ -7,8 +7,8 @@
 // is a view of the map's own page (/map/?messages): the map switches between the two in place
 // (it sets data-page and calls window.fmNavRedraw()); from other pages it is a link. What not everyone
 // needs is under the Admin tab: remote access (its switch and how devices come in), the services
-// devices use (sharing and messages, push-to-talk), the devices (the app, pairing) and the map
-// builder. On those pages a second row under the header names them (when there is more than one);
+// devices use (sharing and messages, push-to-talk), the devices (the app, pairing), the map
+// builder and Software Update (a page of the map builder's service). On those pages a second row under the header names them (when there is more than one);
 // it stays in view when the page scrolls (fieldmap.css).
 //
 // Where the other pages are is found out, not configured, on this page's own host:
@@ -17,6 +17,7 @@
 //                                    "Unavailable" while sharing is switched off)
 //   the User Guide    /guide/        (its fieldmap.css answers)
 //   the map builder   /mapadmin/     (answers; "Unavailable" when only its place is there)
+//   Software Update   /mapadmin/update.html   (with the map builder: the same service)
 //   the Devices page  /phones/       (the Fieldmap app; the same, and only on the box's own network,
 //                                    where the page itself answers), with Remote Access and Services
 //                                    beside it at /phones/remote.html and /phones/services.html
@@ -32,7 +33,7 @@
   const PAGES = [["map", "Map", "Map"], ["messages", "Messages", "Messages"], ["guide", "User Guide", "Guide"], ["admin", "Admin", "Admin"]];
   // Under Admin, in this order: what the server does first (remote access, its services), then the
   // devices that use it, then the maps. The Admin tab opens the first one that is running.
-  const ADMIN = [["access", "Remote Access"], ["services", "Services"], ["phones", "Devices"], ["builder", "Map Builder"]];
+  const ADMIN = [["access", "Remote Access"], ["services", "Services"], ["phones", "Devices"], ["builder", "Map Builder"], ["update", "Software Update"]];
   const BESIDE = { access: "remote.html", services: "services.html" };     // pages of the Devices service
   const inAdmin = ADMIN.some(([key]) => key === here);
   const CACHE = "fieldmap.nav";
@@ -47,7 +48,7 @@
 
   // Where each page is: its address, "off" (installed, not running) or nothing (not there).
   const place = (found, key) => (key === "messages" && onMap ? (found.messages === "off" && here !== "messages" ? "off" : own + "?messages")
-    : key === "map" && onMap ? own : key === here ? (BESIDE[key] ? location.pathname : own) : found[key]);
+    : key === "map" && onMap ? own : key === here ? (BESIDE[key] || key === "update" ? location.pathname : own) : found[key]);
 
   let last = {};
   function draw(found) {
@@ -139,7 +140,10 @@
       } catch { /* not an address: no Home button */ }
     }
     if (guide) found.guide = guide;
-    if (builder) found.builder = builder;
+    if (builder) {
+      found.builder = builder;
+      found.update = builder === "off" ? "off" : builder + "update.html";   // a page of the same service
+    }
     if (phones) found.phones = phones;
     // Remote Access and Services are pages of the same service, beside Devices.
     if (phones) for (const [key, file] of Object.entries(BESIDE)) found[key] = phones === "off" ? "off" : phones + file;

@@ -7,6 +7,8 @@
 #   ./scripts/install.sh [--no-builder] [--no-remote]
 #
 # Run it as the user who owns this folder, without sudo; it asks for sudo where it needs it.
+# (The one exception is Software Update on the Admin pages: fieldmap-update.service runs it as
+# root with FIELDMAP_UPDATE_RUN=1, and then what belongs to the owner is done as the owner.)
 # Run it again after every `git pull`: it is the update step too. A second run changes nothing
 # and restarts nothing that did not change. It
 #   1. installs what is missing on Debian 13, Ubuntu 24.04 or Raspberry Pi OS (Docker with
@@ -19,8 +21,9 @@
 #   4. builds the web front (the map) and the route service when their sources changed, starts
 #      the containers: tile server, web front, route service, magnetic model service, and
 #      restarts the tile server when its config, styles or data changed;
-#   5. installs the map builder page (scripts/admin.sh) as a systemd service. The page is then
-#      at /mapadmin/. --no-builder leaves it out, and removes the service if an earlier run
+#   5. installs the map builder page (scripts/admin.sh) as a systemd service, and Software Update
+#      (Admin pages: git pull and this script again, from a button; scripts/update-setup.sh). The
+#      page is then at /mapadmin/. --no-builder leaves it out, and removes the service if an earlier run
 #      installed it. On a machine with less than 8 GB of RAM (a Raspberry Pi) it builds in Pi
 #      mode: at most 3.0 GB of RAM, the 30 m elevation data only (see PI_MODE in .env.example).
 #      With FIELDMAP_PAUSE_UNITS in .env it stops those services during a build to free RAM and
@@ -58,7 +61,10 @@ done
 
 # The owner of this folder runs everything, the map builder service included.
 OWNER="$(stat -c %U "$REPO_DIR")"
-if [ "$(id -un)" != "$OWNER" ]; then
+# Root is allowed for one caller only: Software Update (fieldmap-update.service), which says so.
+if [ "${FIELDMAP_UPDATE_RUN:-}" = 1 ] && [ "$(id -u)" -eq 0 ]; then
+    :
+elif [ "$(id -un)" != "$OWNER" ]; then
     die "run this script as $OWNER, the owner of $REPO_DIR, without sudo. It asks for sudo itself where it needs it."
 fi
 SUDO=""
@@ -215,7 +221,7 @@ fi
 
 echo "== Data files"
 before="$(ls data)"
-./scripts/data-placeholders.sh
+as_owner ./scripts/data-placeholders.sh
 [ "$(ls data)" = "$before" ] || changed "placeholder files in data/"
 # Docker makes a mounted folder that is missing, owned by root: an earlier `docker compose up`
 # may have made data/admin that way, and the map builder could then not use it.
@@ -226,10 +232,10 @@ fi
 # The web front mounts the folders of the remote access service, of the sharing service and of
 # push-to-talk (scripts/remote.sh); made here so that they belong to $OWNER and not to root, as
 # Docker would make them.
-mkdir -p data/remote/run data/share/run data/voice/run
+as_owner mkdir -p data/remote/run data/share/run data/voice/run
 
 echo "== Tile server, map and route service"
-./scripts/mem-limit.sh
+as_owner ./scripts/mem-limit.sh
 # The web front (with the map) and the route service are built here, again only when their sources changed.
 SUM="$(sum_of web print/package.json print/package-lock.json print/build.mjs print/src print/public ui guide)"
 if [ "$SUM" != "$(stamp web-image)" ] || ! docker image inspect fieldmap-web:local >/dev/null 2>&1; then
@@ -266,7 +272,8 @@ echo "== Map Builder page"
 # With this file the web front answers "not here" for /mapadmin/, and the other pages'
 # header leaves the map builder out instead of calling it "not running".
 if [ "$BUILDER" = no ]; then
-    [ -e data/admin/no-builder ] || touch data/admin/no-builder
+    [ -e data/admin/no-builder ] || as_owner touch data/admin/no-builder
+    $SUDO env FIELDMAP_CHANGES="$FIELDMAP_CHANGES" ./scripts/update-setup.sh remove
     if [ -f "$UNIT" ]; then
         $SUDO systemctl disable --now fieldmap-admin >/dev/null 2>&1 || true
         $SUDO rm -f "$UNIT"
@@ -291,13 +298,17 @@ else
         changed "$UNIT"
     fi
     $SUDO systemctl enable -q fieldmap-admin
-    SUM="$(sum_of "$UNIT" scripts/admin.sh tools/admin-server.py tools/pause-services.py .env)"
+    SUM="$(sum_of "$UNIT" scripts/admin.sh tools/admin-server.py tools/updater.py tools/pause-services.py .env)"
     if [ "$SUM" != "$(stamp fieldmap-admin)" ] || ! systemctl is-active -q fieldmap-admin; then
         $SUDO systemctl restart fieldmap-admin
         changed "restarted fieldmap-admin"
     fi
     stamp_save fieldmap-admin "$SUM"
     echo "The map builder runs as a service (fieldmap-admin), as user $OWNER. It starts at boot."
+    # Software Update (Admin pages): a button that pulls and runs this script again, as root, through
+    # a unit that only the page's request file starts.
+    $SUDO env FIELDMAP_CHANGES="$FIELDMAP_CHANGES" ./scripts/update-setup.sh ||
+        echo "WARNING: Software Update is not set up (see above). Everything else works." >&2
 fi
 
 echo
@@ -317,7 +328,7 @@ elif [ -f /etc/systemd/system/fieldmap-remote.service ]; then
     ./scripts/remote.sh off               # keeps the firewall
     changed "remote access removed (--no-remote)"
 else
-    [ -e data/remote/run/no-remote ] || touch data/remote/run/no-remote      # no Devices page under Admin
+    [ -e data/remote/run/no-remote ] || as_owner touch data/remote/run/no-remote      # no Devices page under Admin
     echo "Left out (--no-remote)."
     echo "== The firewall on this machine"
     $SUDO env FIELDMAP_CHANGES="$FIELDMAP_CHANGES" ./scripts/firewall.sh install
