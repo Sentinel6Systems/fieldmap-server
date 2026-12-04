@@ -35,3 +35,30 @@ test("the page's view, title and unread count follow the name", () => {
     assert.ok(!main.includes(old) && !css.includes(old), old);
   }
 });
+
+test("Push-to-Talk is a part of Comms that is hidden until the server has it on, and says that it listens only", () => {
+  assert.match(page, /<div id="ptt" class="ptt" hidden>/);
+  assert.match(page, /<h2 class="comms-part">Push-to-Talk<\/h2>/);
+  assert.match(page, /This page listens only\. Talking is done from the app\./);
+  assert.match(page, /shows in the app's list of connected people/);
+  assert.match(main, /initPtt\(\{ \$, uid: browserUid\(\)/);
+  assert.match(main, /ptt\.show\(name === "comms"\)/);
+  assert.match(main, /ptt\.suppress\(!!openConversation \|\| picking\)/);
+  assert.match(main, /ptt\.renamed\(\)/);
+  assert.doesNotMatch(page, /Hold to Talk|id="ptt-talk"/);
+});
+
+test("the voice code only listens: its one message is the hello, and it has no microphone", () => {
+  const voice = read("src/voice.js"), ptt = read("src/ptt.js"), codec = read("src/codec2.js");
+  // Everything the page sends goes through send(): once, with the hello.
+  assert.equal([...voice.matchAll(/\.send\(/g)].length, 1);
+  assert.match(voice, /socket\.send\(JSON\.stringify\(hello\(uid, name\)\)\)/);
+  for (const [name, text] of [["voice.js", voice], ["ptt.js", ptt], ["codec2.js", codec]]) {
+    assert.doesNotMatch(text, /getUserMedia|MediaRecorder|AudioWorklet|createMediaStreamSource|codec2_encode\(|"talk"|"release"/, name);
+  }
+  // The addresses are the ones the app uses, on the page's own host: no other host, no other port.
+  assert.doesNotMatch(voice + ptt, /(?:https?|wss?):\/\/[^$`"' ]/);
+  const paths = [...(voice + ptt).matchAll(/["'`](\/[a-z][^"'`]*)["'`]/g)].map((m) => m[1]).filter((p) => p.includes("mapvoice"));
+  assert.deepEqual([...new Set(paths)], ["/mapvoice/"]);
+  assert.match(voice, /\$\{loc\.host\}\$\{BASE\}talk/);
+});

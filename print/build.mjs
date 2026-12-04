@@ -15,6 +15,8 @@ await build({
 cpSync("public", "dist", { recursive: true });
 // The look and the header every page shares (../ui).
 for (const f of ["fieldmap.css", "nav.js"]) cpSync(`../ui/${f}`, `dist/${f}`);
+// The voice decoder (public/codec2.wasm, built from Codec 2's C sources: codec2/README.md) travels with its licence (LGPL-2.1).
+cpSync("codec2/COPYING", "dist/codec2-COPYING.txt");
 cpSync("node_modules/maplibre-gl/dist/maplibre-gl.css", "dist/maplibre-gl.css");
 cpSync("node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs", "dist/maplibre-gl-worker.js");
 console.log("built dist/");

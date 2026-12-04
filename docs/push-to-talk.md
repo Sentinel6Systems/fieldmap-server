@@ -266,6 +266,23 @@ reads it: `C0 DE C2`, version `01 02`, the mode, flags `00`, then the frames; `a
 decodes it itself. The server never converts one codec into the other. Opus is no longer taken: recordings in Opus from before are
 deleted when the service starts.
 
+## The map in a browser (listen only)
+
+The server's map (`/map/`, Comms) takes part as a device that only listens (`print/src/voice.js`, `print/src/ptt.js`).
+It uses what is described above and nothing else, on the page's own address (no new port or path):
+
+- `GET /mapvoice/info` decides whether the Push-to-Talk part of Comms is shown (`enabled` is true, `version` is 1).
+- Pressing **Listen** opens `/mapvoice/talk` (`ws:` on http, `wss:` on https) and sends the `hello` with the browser's
+  own `uid` (`web-` and 16 hex digits, kept in the browser) and its Display Name. It never sends `talk`, `release` or
+  sound. It shows in `people` like any device.
+- `start`, the binary packets and `end` are decoded in the browser (Codec 2, WebAssembly: `print/codec2/README.md`). With
+  two streams at once, the one to this browser is played and the one to `"*"` is muted. The browser ignores a stream it
+  cannot decode, a packet that is not whole frames or is longer than a second, and every unknown message type.
+- `GET /mapvoice/clips?for=<uid>` and `GET /mapvoice/clips/<id>` list and fetch the recordings; a `.c2` file is decoded
+  in the browser and played when the person presses **Play**.
+- Close codes as the table above: 4001 (another page of the same browser took over) and 4003 and 4004 stop it with a
+  message; the others connect again.
+
 ## What the server does not do
 
 - No sign-in beyond the gateway's certificate from outside, as for live sharing: anybody on the server's local network

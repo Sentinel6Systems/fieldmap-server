@@ -49,7 +49,7 @@ Every page has the same header:
 | Tab | What it is for |
 |---|---|
 | **Map** | The map: view, draw, plan routes, share, print. |
-| **Comms** | Messages with the devices on this server (the app has the same name for it). Shows the number of unread messages. |
+| **Comms** | Messages with the devices on this server, and listening to Push-to-Talk (the app has the same name for it). Shows the number of unread messages. |
 | **User Guide** | This guide, on the server. |
 | **Admin** | Pages for whoever runs the server: **Remote Access**, **Services**, **Devices** and **Map Builder**. The row with these stays in view when the page scrolls. |
 
@@ -548,6 +548,7 @@ paired devices through remote access too. Push-to-talk is disabled until the ser
 1. **On the server:** **Admin** › **Services**, then **Enable** under **Push-to-Talk**.
    **Connected Devices** lists who is connected, and who is talking.
 2. **In the app:** use push-to-talk once the app supports it.
+3. **In a browser:** **Comms** can listen (see below). It cannot talk.
 
 Each transmission is recorded on the server for 7 days, so that users can play what they missed (at most 256 MB
 together; the oldest go first). **Delete All Recordings** removes them. **Disable** stops push-to-talk for everyone
@@ -555,6 +556,28 @@ and keeps the recordings.
 
 > **Caution:** There is no sign-in. While push-to-talk is enabled, anyone on the local network can listen and play
 > the recordings. Don't enable it on a network that strangers can join.
+
+### Listen in a browser
+
+While push-to-talk is enabled on the server, **Comms** has a **Push-to-Talk** part under **Messages**. It is not there
+while push-to-talk is disabled. **This page listens only: talking is done from the app.**
+
+1. Enter a **Display Name** (the same one as for messages) and press **Listen**. The browser plays sound only after you
+   press **Listen** (or **Play**), as every browser requires.
+2. While someone talks to everybody, or to you, the strip shows who: **RX · Bravo** (or **RX · Bravo (to you)**), and the
+   voice plays. The name stays for 10 seconds after the voice ends. When two voices overlap, you hear the one meant for
+   you, and the other one is only recorded.
+3. **Stop Listening** ends it. Closing the page ends it too.
+4. **Recordings** lists the transmissions to everybody or to you that the server still keeps. Press **Play** to hear one,
+   **Stop** to cut it. Playing a recording does not need **Listen**.
+
+While you listen, this browser shows in the app's list of connected people, under your Display Name. If you open
+Comms in a second tab of the same browser and press **Listen** there, the first tab stops listening (it is the same
+browser to the server).
+
+The first time you press **Listen** or **Play**, the browser loads a small decoder (about 220 KB) from the server. The
+voice is decoded in the browser; the server only passes it on. It needs a current browser (WebAssembly and Web Audio). From outside, a
+browser opens the page through the same gateway as the app, and Push-to-Talk follows the same access rule as messages.
 
 ## Remote access
 
@@ -751,6 +774,7 @@ Also keep `.env`, and keep the server's address and any Access Code on paper.
 | The map is empty or gray. | Move to a region the server has. A new server has no maps: build some first. |
 | A tab shows **Unavailable**. | That service is stopped. Restart the server. If it stays, check `systemctl status fieldmap-admin` (Map Builder) or `fieldmap-remote` (Remote Access, Devices). |
 | **Comms** shows **Unavailable**, or the app can't send messages. | Enable **Location Sharing and Messages** (Admin › Services). |
+| **Comms** has no **Push-to-Talk** part, or **Listen** stops by itself. | Enable **Push-to-Talk** (Admin › Services). A message under **Listen** says why it stopped: switched off on the server, or listening moved to another tab of the same browser. |
 | **Remote Access**, **Services** or **Devices** won't open. | These pages only open from the local network. |
 | **Print** does nothing. | The browser blocked the print window. Use **Download PDF** and print the file. |
 | An atlas stops or the browser closes. | Use a laptop or desktop, a smaller atlas, or **Standard** quality. |

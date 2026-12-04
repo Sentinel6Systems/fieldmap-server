@@ -299,6 +299,10 @@ choice per scale in the print tool.
   Voice Quality) and sends the packets over one WebSocket; `tools/voice-server.py` passes them on to the devices
   that listen, and writes them into a `.c2` file. It never decodes sound, so a Raspberry Pi carries many devices, and nothing has to be downloaded or
   compiled. Python's standard library, like the sharing service.
+- **The map listens too, in the browser.** Comms has a listen-only part: it connects to the same WebSocket as a device that
+  never talks, and decodes the voice itself, with Codec 2 compiled to WebAssembly (`print/public/codec2.wasm`, 226 KB). The
+  file is built from Codec 2's own C sources (`print/codec2/`, `scripts/build-codec2-wasm.sh`) and committed with a checksum
+  and a test, so a server needs no compiler and the installers stay as they were; the server still never decodes.
 - **No new port, no UDP.** The WebSocket goes over the same web server at home (`/mapvoice/`) and the same gateway
   from outside as everything else, so it works through the server's firewall and through either remote connectivity
   method (port forwarding or NetBird, which lets only the gateway's port in). WebRTC or Mumble would each need ports

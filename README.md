@@ -92,6 +92,9 @@ git pull
 - Fonts for the print styles: Roboto Condensed and Atkinson Hyperlegible Mono (SIL Open Font License)
 - Fonts: [Open Sans](https://fonts.google.com/specimen/Open+Sans) (Apache License 2.0)
 - Server: [TileServer GL](https://github.com/maptiler/tileserver-gl) (BSD)
+- Voice decoder of the map's Comms page: [Codec 2](https://github.com/drowe67/codec2) 1.2.0, by David Rowe and others (GNU Lesser General
+  Public License 2.1), built to WebAssembly from its own sources: `print/public/codec2.wasm`, with the licence text, the source
+  address and the build in `print/codec2/` (the map serves the licence as `/map/codec2-COPYING.txt`)
 
 Show the OpenStreetMap attribution when you show these maps in public.
 The code in this repository is under the GNU General Public License, version 3 (GPL-3.0). See

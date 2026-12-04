@@ -123,8 +123,8 @@
     <table>
       <tr><th>Tab</th><th>What it is for</th></tr>
       <tr><td><b>Map</b></td><td>The map: view, draw, plan routes, share and print.</td></tr>
-      <tr><td><b>Comms</b></td><td>Messages with the devices on this server (the app has the same name for it). A number shows
-        unread messages.</td></tr>
+      <tr><td><b>Comms</b></td><td>Messages with the devices on this server, and listening to Push-to-Talk (the app has the same
+        name for it). A number shows unread messages.</td></tr>
       <tr><td><b>User Guide</b></td><td>This guide.</td></tr>
       <tr><td><b>Admin</b></td><td>Pages for whoever runs the server: <b>Remote Access</b>, <b>Services</b>, <b>Devices</b> and
         <b>Map Builder</b>, in a second row under the header.</td></tr>
@@ -528,6 +528,8 @@
       256 MB together; the oldest go first). <b>Delete All Recordings</b> removes them.</p>
     <div class="caution"><b>Caution</b>There is no sign-in. Don't enable push-to-talk on a network that strangers can
       join: everyone on the local network can listen and play the recordings.</div>
+    <p>A browser can listen too, in <b>Comms</b>, but not talk (see <a href="#comms-voice">Listen to Push-to-Talk in
+      a browser</a>).</p>
 
 
     <h3 id="remote">Enable remote access</h3>
@@ -672,6 +674,28 @@
       it is delivered, and a group message for a week. Messages need <b>Location Sharing and Messages</b> enabled on
       the server (<b>Admin</b>, <b>Services</b>).</p>
 
+    <h3 id="comms-voice">Listen to Push-to-Talk in a browser</h3>
+    <p>While push-to-talk is enabled on the server, <b>Comms</b> has a <b>Push-to-Talk</b> part under
+      <b>Messages</b>; it is not there while push-to-talk is disabled. <b>This page listens only: talking is done from
+      the app.</b></p>
+    <ol>
+      <li>Enter a <b>Display Name</b> (the same one as for messages) and press <b>Listen</b>. The browser plays sound
+        only after you press <b>Listen</b> (or <b>Play</b>), as every browser requires.</li>
+      <li>While someone talks to everybody, or to you, the strip shows who, as <b>RX · Bravo</b> (or <b>RX · Bravo (to
+        you)</b>), and the voice plays. The name stays for 10 seconds after the voice ends. When two voices overlap,
+        you hear the one meant for you; the other is only recorded.</li>
+      <li><b>Stop Listening</b> ends it. Closing the page ends it too.</li>
+      <li><b>Recordings</b> lists the transmissions to everybody or to you that the server still keeps. Press
+        <b>Play</b> to hear one, <b>Stop</b> to cut it. A recording plays without <b>Listen</b>.</li>
+    </ol>
+    <p>While you listen, this browser shows in the app's list of connected people, under your Display Name. A second
+      tab of the same browser that presses <b>Listen</b> takes over: the first tab stops (to the server it is the same
+      browser).</p>
+    <p>The first time you press <b>Listen</b> or <b>Play</b>, the browser loads a small decoder (about 220 KB) from the
+      server and decodes the voice itself; the server only passes it on. It needs a current browser (WebAssembly and Web Audio).
+      From outside, a browser opens the page through the same gateway as the app, and push-to-talk follows the same
+      access rule as messages.</p>
+
     <h3>If remote access or location sharing doesn't work</h3>
     <table>
       <tr><th>Problem</th><th>What to do</th></tr>
@@ -726,6 +750,9 @@
         Installed</b>, build maps with the Map Builder.</td></tr>
       <tr><td><b>Comms</b> shows <b>Unavailable</b>.</td><td>Enable <b>Location Sharing and Messages</b>
         (<b>Admin</b>, <b>Services</b>).</td></tr>
+      <tr><td><b>Comms</b> has no <b>Push-to-Talk</b> part, or <b>Listen</b> stops by itself.</td><td>Enable
+        <b>Push-to-Talk</b> (<b>Admin</b>, <b>Services</b>). A message under <b>Listen</b> says why it stopped:
+        switched off on the server, or listening moved to another tab of the same browser.</td></tr>
       <tr><td>A tab shows <b>Unavailable</b>.</td><td>That part of the server isn't running. Restart the server. If
         that doesn't help, tell whoever set it up.</td></tr>
       <tr><td><b>Devices</b> or <b>Remote Access</b> won't open.</td><td>These pages only open on the local

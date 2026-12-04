@@ -14,7 +14,8 @@ import { UNITS, defaultUnit, unitMetres, shapeRing, shapeCenter, shapeSummary, s
 import { SECTIONS, OWN_CONTROLS, DEFAULTS as LAYER_DEFAULTS, applyLayers, groupsOf } from "./layers.js";
 import { initTerrain, TERRAIN_SOURCES } from "./terrain/panel.js";
 import { initWmmNotice } from "./wmm.js";
-import { startLive, conversations, partnerOf, ageText, statusText, cleanText, MAX_NAME, BASE } from "./live.js";
+import { startLive, browserUid, conversations, partnerOf, ageText, statusText, cleanText, MAX_NAME, BASE } from "./live.js";
+import { initPtt } from "./ptt.js";
 import { sharedFC, peopleFC, describe, kindText, cardOf, rangeCards, fmtRange, CARD_COLOR, personImage, PERSON_COLORS, itemFromFeature, featureFromItem, itemKey, ROUTE_TYPES_LIST, ROUTE_OPTIONS, DIFFICULTY, ALTERNATIVES, cleanOptions, SPEEDS, MAX_ROUTE_POINTS, shareableShape, chevronImage, CHEVRON, arrowHead } from "./shared.js";
 import { createRouter, routesFC, routeLegs, routeStats, durationText, ROAD_CLASSES } from "./routing.js";
 
@@ -1999,6 +2000,9 @@ function sharedChanged() {
 }
 $("tab-markers").addEventListener("focusout", () => setTimeout(() => { if (renderLists.pending && !document.activeElement.closest("#tab-markers input, #tab-markers select")) renderLists(); }, 0));
 
+/* ---------- Comms: Push-to-Talk (it listens only: ptt.js, voice.js) ---------- */
+const ptt = initPtt({ $, uid: browserUid(), name: () => cleanText($("display-name").value, MAX_NAME), askName: () => askName(), nameOf });
+
 /* ---------- messages ---------- */
 let openConversation = null;          // the partner shown, or null
 let picking = false;                  // choosing whom a new message is for
@@ -2012,6 +2016,8 @@ function renderMessages() {
   markUnread(unread);
   document.title = `${unread ? `(${unread}) ` : ""}${view === "comms" ? "Comms" : "Map"}`;
   if (view !== "comms") return;
+  // Push-to-Talk steps aside while a conversation or the list of people is open.
+  ptt.suppress(!!openConversation || picking);
   $("conversations-view").hidden = !!openConversation || picking;
   $("pick-view").hidden = !picking;
   $("conversation").hidden = !openConversation;
@@ -2074,6 +2080,7 @@ function showView(name) {
   if (window.fmNavRedraw) window.fmNavRedraw();
   history.replaceState(null, "", `${location.pathname}${name === "comms" ? "?comms" : ""}${location.hash}`);
   if (name === "map") map.resize();
+  ptt.show(name === "comms");
   shownCount = -1;
   renderMessages();
 }
@@ -2096,6 +2103,7 @@ $("display-name").onchange = () => {
   if (state.displayName) $("name-hint").textContent = "";
   // The location placed by hand goes on under the new name; without a name it stops.
   if (state.myLocation) { if (state.displayName) placeMe(state.myLocation); else stopMe(); }
+  ptt.renamed();
 };
 /** Asks for the Display Name: messages and My Location need it. */
 function askName() {

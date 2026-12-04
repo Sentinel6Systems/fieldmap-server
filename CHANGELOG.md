@@ -2,6 +2,19 @@
 
 ## Since v1.0.0
 
+- **Push-to-Talk in the map's Comms: listen only.** While Push-to-Talk is on at the server, Comms has a **Push-to-Talk** part
+  under **Messages**: **Listen** (the browser connects as a device that never talks and shows in the app's list of
+  connected people under its Display Name), a strip that names who talks (**RX · Name**, with **(to you)**; the name
+  stays 10 seconds, as in the app), and **Recordings** with **Play** and **Stop**. A line says that this page listens only
+  and talking is done from the app. Nothing plays or connects before a press. The part is hidden while Push-to-Talk is
+  off, the server has none, or the browser is refused. It uses only `/mapvoice/info`, the WebSocket `/mapvoice/talk` and
+  `/mapvoice/clips`: no new port, nginx location or firewall rule, and the server still never decodes sound. The voice is
+  decoded in the browser by Codec 2 1.2.0 (LGPL-2.1, the release the app uses), built to WebAssembly from its own C sources:
+  `print/public/codec2.wasm`, 226 KB, committed with its checksum. A server needs no compiler: `scripts/build-codec2-wasm.sh`
+  (Docker, development machines only) builds it again byte for byte, and `--check` tells whether the committed file still is
+  what the sources make; `print/codec2/README.md` has the source, licence and build. Tests: the file against its recorded
+  checksum, the decoder against what Codec 2 built natively makes of made-up sound in all three modes, the protocol
+  (the one message sent is the hello), the strip, the hidden state, and the sound queue.
 - **Messages is now Comms, as in the app.** The header's Messages entry and page are **Comms** (at `/map/?comms`; the older
   `/map/?messages` still opens it): one Display Name for all of Comms, and **Messages** as its part, as before. The
   **Unavailable** tag, the unread number and the guide use the new name.
