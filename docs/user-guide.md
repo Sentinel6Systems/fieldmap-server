@@ -677,7 +677,7 @@ software was not copied with git have no **Software Update**: update them by han
 
 ```bash
 cd <repo-dir>
-git pull
+git pull --ff-only
 ./scripts/install.sh
 ```
 
