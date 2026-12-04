@@ -149,18 +149,21 @@ def assess(git):
     """Whether the clone can be brought up to date by a fast-forward: its branch, upstream, how far
     ahead of and behind it is, and its own changes. `problem` is the reason in plain words when it
     cannot, else None."""
-    out = {"branch": "", "upstream": "", "ahead": 0, "behind": 0, "changed": [], "problem": None}
+    out = {"branch": "", "upstream": "", "ahead": 0, "behind": 0, "changed": [], "problem": None, "kind": None}
     rc, branch = git.run("rev-parse", "--abbrev-ref", "HEAD")
     if rc != 0:
-        out["problem"] = "This folder is not a git clone, so it cannot update itself."
+        out["problem"] = "This server's software is not a git clone, so it cannot update itself. Update it by hand on the server."
+        out["kind"] = "not_clone"
         return out
     out["branch"] = branch
     if branch == "HEAD":
-        out["problem"] = "The software is not on a branch (a fixed commit is checked out), so there is nothing to update to. Check out a branch on the server first."
+        out["problem"] = "The software is not on a branch (a fixed version is checked out), so there is nothing to update to. Check out a branch on the server first."
+        out["kind"] = "detached"
         return out
     rc, upstream = git.run("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
     if rc != 0:
-        out["problem"] = f"The branch {branch} does not follow a branch of origin, so there is nothing to update to. Set one with git branch --set-upstream-to."
+        out["problem"] = f"The branch {branch} does not follow a branch of origin, so there is nothing to update to. Set one on the server with git branch --set-upstream-to."
+        out["kind"] = "no_upstream"
         return out
     out["upstream"] = upstream
     rc, counts = git.run("rev-list", "--left-right", "--count", "HEAD...@{u}")
@@ -171,13 +174,16 @@ def assess(git):
     if out["changed"]:
         n = len(out["changed"])
         names = ", ".join(out["changed"][:3]) + (" and more" if n > 3 else "")
-        out["problem"] = (f"Update stopped: {n} file{'s' if n != 1 else ''} of the server software "
+        out["kind"] = "dirty"
+        out["problem"] = (f"{n} file{'s' if n != 1 else ''} of the server software "
                           f"{'were' if n != 1 else 'was'} changed on this server ({names}). The update never discards changes. "
-                          "Save or undo them on the server, then try again.")
+                          "Nothing was changed. Save or undo them on the server, then press Update Now.")
     elif out["ahead"] and out["behind"]:
-        out["problem"] = (f"Update stopped: this copy has {out['ahead']} change{'s' if out['ahead'] != 1 else ''} that "
+        out["kind"] = "diverged"
+        out["problem"] = (f"This copy has {out['ahead']} change{'s' if out['ahead'] != 1 else ''} that "
                           f"{'are' if out['ahead'] != 1 else 'is'} not on origin, and origin has {out['behind']} new one"
-                          f"{'s' if out['behind'] != 1 else ''}, so it cannot be brought up to date without a merge. Update it by hand.")
+                          f"{'s' if out['behind'] != 1 else ''}, so it cannot be brought up to date without a merge. "
+                          "Nothing was changed. Update it by hand on the server.")
     return out
 
 
@@ -243,17 +249,67 @@ def state_of(cfg, requested=None, live=None, now=None):
         if live is None:
             live = unit_state() in LIVE
         if not live:
-            status = {**status, "message": "The update was interrupted (the server restarted, or the helper was stopped). Look at the log, then try again."}
+            status = {**status, "reason": "interrupted", "message": "The update was interrupted (the server restarted, or the helper was stopped). Look at the log, then try again."}
             state = "failed"
     if requested and (status.get("started") or 0) < requested and state != "running":
         state = "requested" if now - requested < WAIT else "failed"
         if state == "failed":
-            status = {**status, "message": "The update helper did not start. Is fieldmap-update.path installed? Run the installer by hand once (see the guide)."}
+            status = {**status, "reason": "helper", "message": "The update helper did not start. Is fieldmap-update.path installed? Run the installer by hand once (see the guide)."}
     return state, status
 
 
 def busy(state):
     return state in ("requested", "running")
+
+
+def describe(state, status, version=None, blocked=None, installed=True):
+    """The result area of the page: None when there is nothing to show, else {tone, heading, sentence,
+    log_open, step}. `tone` is working, ok or failed (the page gives each its icon and colour, and the
+    words say it too); `sentence` says what happened and what to do next, so that no log has to be read;
+    the log is open on a failure only. `blocked` is why the button cannot be pressed now, if it cannot."""
+    if not installed:
+        return None
+    step = status.get("step") or ""
+    short = (version or {}).get("short") or ""
+    seen = f"{short} ({version['date']})" if short and version.get("date") else short
+    own = (lambda text: {"tone": "failed", "heading": "Update Failed", "sentence": text, "log_open": True, "step": ""})
+
+    def result(tone, heading, sentence, log_open=False, step=""):
+        return {"tone": tone, "heading": heading, "sentence": sentence, "log_open": log_open, "step": step}
+
+    if state == "requested":
+        return result("working", "Starting Update", "Waiting for the server to start the update.")
+    if state == "running":
+        now = f"Now: {step}. " if step else ""
+        return result("working", "Update Running", f"{now}You can leave this page open or close it; the update carries on. "
+                      "The page may be unavailable for a moment while the server restarts its services.", step=step)
+    if blocked:
+        return result("failed", "Update Not Possible", blocked)
+    if state == "done":
+        on = f" The server is on version {seen}." if seen else ""
+        if status.get("from") and status.get("from") == status.get("to"):
+            return result("ok", "Update Complete", f"The installer ran again and finished.{on} Nothing more is needed.")
+        return result("ok", "Update Complete", (f"The server was updated to version {seen}." if seen else "The server was updated.") + " Nothing more is needed.")
+    if state == "current":
+        return result("ok", "Already Up to Date", "This server already has the newest software. Nothing was changed, and nothing more is needed.")
+    if state == "failed":
+        message = status.get("message") or ""
+        sentence = {
+            "dirty": message, "diverged": message, "not_clone": message, "detached": message, "no_upstream": message,
+            "origin": "The server could not reach origin, so it cannot tell whether there is anything new. Nothing was changed. "
+                      "Check the server's internet connection, then press Update Now again.",
+            "build_running": "A map build or Free Up Storage is running. Nothing was changed. Press Update Now again when it has finished.",
+            "merge": "The new files could not be brought in, so nothing was installed. Press Update Now again; if it fails again, update by hand on the server.",
+            "installer": "The new software was brought in, but the installer did not finish, so some services may still run the old software. "
+                         "Fix what the log below says, then press Update Now again: it runs the installer again.",
+            "installer_start": "The new software was brought in, but the installer could not be started. Press Update Now again; if it fails again, update by hand on the server.",
+            "interrupted": "The update was interrupted before it finished (the server may have restarted). Press Update Now again to finish it.",
+            "helper": "The update did not start. Software Update may not be set up on this server: update it by hand on the server once. "
+                      "Or the update service is stopped.",
+        }.get(status.get("reason") or "", "")
+        return own(sentence or (f"The update stopped unexpectedly. {message} Look at the log below, then press Update Now again."
+                                if message else "The update stopped unexpectedly. Look at the log below, then press Update Now again."))
+    return None
 
 
 # ---------- the run ----------
@@ -306,8 +362,8 @@ def run(cfg, command=None):
     def say(text):
         log.write(text + "\n")
 
-    def finish(state, message, **more):
-        write_status(cfg, state=state, message=message, finished=time.time(), step="", **more)
+    def finish(state, message, reason=None, **more):
+        write_status(cfg, state=state, message=message, reason=reason, finished=time.time(), step="", **more)
         return state
 
     # An installer that failed after the files were brought in: the next run runs it again, though nothing is new.
@@ -317,26 +373,26 @@ def run(cfg, command=None):
     if lock is None:
         say("A map build, or Free Up Storage, holds the build lock.")
         log.close()
-        return finish("failed", "A map build or Free Up Storage is running. Update when it has finished.")
+        return finish("failed", "A map build or Free Up Storage is running. Update when it has finished.", "build_running")
     try:
         try:
             home = pwd.getpwnam(cfg.owner).pw_dir
         except KeyError:
-            return finish("failed", f"The owner of the software ({cfg.owner}) is not a user of this server.")
+            return finish("failed", f"The owner of the software ({cfg.owner}) is not a user of this server.", "other")
         git = Git(cfg.repo, cfg.drop, home)
         before = version(git)
         if not before:
-            return finish("failed", "This folder is not a git clone, so it cannot update itself.")
+            return finish("failed", "This folder is not a git clone, so it cannot update itself.", "not_clone")
         write_status(cfg, step="Checking for updates", **{"from": before["commit"]})
         say(f"== Checking for updates (now {before['short']} on {before['branch']})")
         rc, out = git.run("fetch", "--quiet", timeout=180)
         say(out)
         if rc != 0:
-            return finish("failed", "Origin could not be reached, so there is nothing to compare with. Check the server's internet connection.")
+            return finish("failed", "Origin could not be reached, so there is nothing to compare with. Check the server's internet connection.", "origin")
         found = assess(git)
         if found["problem"]:
             say(found["problem"])
-            return finish("failed", found["problem"])
+            return finish("failed", found["problem"], found["kind"])
         again = bool(unfinished.get("install_pending")) and unfinished.get("to") == before["commit"]
         if not found["behind"] and not again:
             say("Nothing new on origin.")
@@ -347,36 +403,37 @@ def run(cfg, command=None):
             rc, out = git.run("merge", "--ff-only", "@{u}", timeout=300)
             say(out)
             if rc != 0:
-                return finish("failed", "The new files could not be brought in (git merge --ff-only stopped). Nothing was installed.")
+                return finish("failed", "The new files could not be brought in (git merge --ff-only stopped). Nothing was installed.", "merge")
         else:
             say("== Nothing new on origin, but the installer of the last update did not finish: running it again")
         after = version(git)
-        write_status(cfg, step="Installing", to=after["commit"] if after else None)
+        # From here on a run that stops (an error, a restart of the machine) leaves the installer to be run again.
+        write_status(cfg, step="Installing", install_pending=True, to=after["commit"] if after else None)
         cmd, env = command if command else installer_command(cfg)
         say(f"== Installing: {' '.join(cmd)}")
         step = "Installing"
         try:
-            proc = subprocess.Popen(cmd, cwd=cfg.repo, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, errors="replace")
+            with subprocess.Popen(cmd, cwd=cfg.repo, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, errors="replace") as proc:
+                for line in proc.stdout:
+                    log.write(line)
+                    m = re.match(r"^(?:\x1b\[[0-9;]*m)*== (.+?)\s*$", line)
+                    if m and m.group(1) != step:
+                        step = m.group(1)
+                        write_status(cfg, step=step)
+                code = proc.wait()
         except OSError as e:
             say(str(e))
-            return finish("failed", "The installer could not be started.", install_pending=True, **{"to": after["commit"] if after else None})
-        for line in proc.stdout:
-            log.write(line)
-            m = re.match(r"^(?:\x1b\[[0-9;]*m)*== (.+?)\s*$", line)
-            if m and m.group(1) != step:
-                step = m.group(1)
-                write_status(cfg, step=step)
-        code = proc.wait()
+            return finish("failed", "The installer could not be started.", "installer_start", install_pending=True, **{"to": after["commit"] if after else None})
         say(f"== The installer ended with exit code {code}")
         if code != 0:
             return finish("failed", "The software was updated, but the installer did not finish. The last lines of the log say why. "
-                          "Fix that, then press Update Now again: it runs the installer again.", exit=code, install_pending=True,
+                          "Fix that, then press Update Now again: it runs the installer again.", "installer", exit=code, install_pending=True,
                           **{"to": after["commit"] if after else None})
         return finish("done", "Updated.", exit=0, install_pending=False, **{"to": after["commit"] if after else None})
     except Exception as e:      # whatever it was: it ends in the status, not in a silent stop
         say(f"{type(e).__name__}: {e}")
-        return finish("failed", f"The update stopped: {e}")
+        return finish("failed", f"The update stopped: {e}", "other")
     finally:
         lock.close()
         log.close()

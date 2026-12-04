@@ -2,6 +2,13 @@
 
 ## Since v1.0.0
 
+- **Software Update says clearly how it went.** One result area on the page shows an icon (a turning circle, ✓ or ✕),
+  a heading in words (**Update Running**, **Update Complete**, **Already Up to Date**, **Update Failed**, **Update Not
+  Possible**) and one sentence of what happened and what to do next, for every way it can fail: files changed on the
+  server, a copy that has diverged, no connection to origin, a map build running, the installer failing, an interruption.
+  The log is folded after a success and open after a failure, and a screen reader hears the result (a failure at once).
+  The words come from the server (`describe` in `tools/updater.py`) and are tested. A run that was cut short after the
+  files came in now runs the installer again at the next press.
 - **A run of the installer by hand and one by Software Update now agree on what changed.** An update that changed
   only the user guide rebuilt the map and restarted the tile server. The installers compare sums of what goes into
   each part with the last run's, and the order of file names depends on the locale: a shell with en_US.UTF-8 puts

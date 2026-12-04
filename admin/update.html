@@ -37,18 +37,22 @@
   <h2>Installed Version</h2>
   <dl class="facts" id="version"></dl>
   <p id="origin"></p>
-  <p class="error" id="blocked" role="alert"></p>
   <div class="row">
     <button class="primary big" id="go" disabled>Update Now</button>
   </div>
   <p class="quiet" id="what"></p>
 </section>
 
-<section class="card" id="progress" hidden>
-  <h2 id="progress-title"></h2>
-  <p id="progress-text"></p>
-  <p class="quiet" id="progress-note" hidden>The server restarts its services during an update. This page may be unavailable for a moment, and carries on by itself.</p>
-  <details id="log-box">
+<!-- The one place that says how an update went: working, done, already up to date, or failed. -->
+<section class="card" id="result" hidden>
+  <div class="result" id="result-box" role="status" aria-live="polite" aria-atomic="true">
+    <span class="mark" id="result-mark" aria-hidden="true"></span>
+    <div class="said">
+      <h2 id="result-heading"></h2>
+      <p id="result-sentence"></p>
+    </div>
+  </div>
+  <details id="log-box" hidden>
     <summary>Update Log</summary>
     <pre id="log" tabindex="0"></pre>
   </details>

@@ -185,5 +185,19 @@ dialog ul { padding-left: 20px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 pre.code { font: 14px var(--mono); background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; overflow-x: auto; }
+/* The result of an update: one area, three tones. The icon and the heading's words say the state, the colour only helps. */
+.result { display: flex; gap: 16px; align-items: flex-start; border-left: 4px solid var(--edge); padding: 4px 0 4px 16px; }
+.result .said { min-width: 0; }
+.result h2 { margin: 0 0 4px; font-size: 22px; }
+.result p { margin: 0; font-size: 16px; max-width: 70ch; }
+.result .mark { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 3px solid var(--edge); display: grid; place-items: center;
+  font: 700 20px var(--mono); }
+.result.ok { border-left-color: var(--sig); } .result.ok h2 { color: var(--sig); }
+.result.ok .mark { background: var(--sig); border-color: var(--sig); color: var(--on-sig); }
+.result.failed { border-left-color: var(--warn); } .result.failed h2 { color: var(--warn); }
+.result.failed .mark { background: var(--warn); border-color: var(--warn); color: var(--bg); }
+.result.working { border-left-color: var(--amber); } .result.working h2 { color: var(--amber); }
+.result.working .mark { border-color: var(--amber); border-top-color: transparent; animation: spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .result.working .mark { animation: none; border-top-color: var(--amber); } }
 #log-box summary { cursor: pointer; margin-top: 8px; font-weight: 600; }
 #log-box pre { max-height: 320px; overflow: auto; font: 12.5px var(--mono); background: var(--bg); border: 1px solid var(--line); padding: 10px 12px; white-space: pre-wrap; }

@@ -1029,6 +1029,8 @@ def update_status():
         blocked = out["problem"] or update_building()
     out["blocked"] = blocked
     out["can_start"] = out["installed"] and bool(out["version"]) and not out["busy"] and blocked is None
+    # The one result area of the page: its icon's kind, heading, sentence, and whether the log is open.
+    out["result"] = updater.describe(state, run, out["version"], blocked, out["installed"])
     return out
 
 

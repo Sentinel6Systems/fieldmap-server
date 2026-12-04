@@ -171,7 +171,8 @@ class RunTest(RepoTest):
         old = self.head()
         self.assertEqual("failed", self.run_update(self.stub(marker=marker)))
         self.assertEqual(old, self.head())
-        self.assertEqual("edited on the server\n", open(path).read())
+        with open(path) as f:
+            self.assertEqual("edited on the server\n", f.read())
         self.assertFalse(os.path.exists(marker))
         self.assertIn("changed on this server", self.status()["message"])
 
@@ -236,6 +237,146 @@ class RunTest(RepoTest):
         self.assertIn("green line", updater.log_tail(self.cfg))
         self.run_update()          # nothing new this time
         self.assertNotIn("green line", updater.log_tail(self.cfg))
+
+
+class DescribeTest(RepoTest):
+    """The result area of the page: heading, sentence and whether the log is open, for each state."""
+
+    def describe(self, state=None, **kw):
+        status = updater.read_status(self.cfg)
+        version = updater.version(self.reader)
+        return updater.describe(state or status.get("state"), status, version, **kw)
+
+    def run_update(self, command=None):
+        return updater.run(self.cfg, command or self.stub())
+
+    def test_working_says_the_step_and_that_the_update_carries_on(self):
+        r = updater.describe("running", {"step": "Installing"}, None)
+        self.assertEqual(("working", "Update Running", False), (r["tone"], r["heading"], r["log_open"]))
+        self.assertTrue(r["sentence"].startswith("Now: Installing. "))
+        self.assertIn("carries on", r["sentence"])
+        self.assertIn("unavailable for a moment", r["sentence"])
+        r = updater.describe("requested", {}, None)
+        self.assertEqual(("working", "Starting Update"), (r["tone"], r["heading"]))
+
+    def test_updated_says_the_new_version_and_that_nothing_more_is_needed(self):
+        self.publish()
+        self.run_update()
+        v = updater.version(self.reader)
+        r = self.describe()
+        self.assertEqual(("ok", "Update Complete", False), (r["tone"], r["heading"], r["log_open"]))
+        self.assertEqual(f"The server was updated to version {v['short']} ({v['date']}). Nothing more is needed.", r["sentence"])
+
+    def test_the_installer_run_again_is_a_success_that_says_so(self):
+        self.publish()
+        self.run_update(self.stub(code=1))          # fails: the next press runs the installer again
+        self.run_update()
+        r = self.describe()
+        self.assertEqual(("ok", "Update Complete"), (r["tone"], r["heading"]))
+        self.assertIn("The installer ran again and finished.", r["sentence"])
+        self.assertIn("Nothing more is needed.", r["sentence"])
+
+    def test_already_up_to_date_is_a_success_with_nothing_to_do(self):
+        self.run_update()
+        r = self.describe()
+        self.assertEqual(("ok", "Already Up to Date", False), (r["tone"], r["heading"], r["log_open"]))
+        self.assertEqual("This server already has the newest software. Nothing was changed, and nothing more is needed.", r["sentence"])
+
+    def test_each_way_to_fail_says_what_stopped_it_and_what_to_do_and_opens_the_log(self):
+        cases = {}
+        # changed files
+        self.publish()
+        path = os.path.join(self.clone, "app.txt")
+        with open(path, "w") as f:
+            f.write("edited\n")
+        self.run_update()
+        cases["dirty"] = self.describe()
+        self.git(self.clone, "checkout", "-q", "--", "app.txt")
+        # diverged
+        self.commit(self.clone, "mine.txt", "x\n", "Local work")
+        self.run_update()
+        cases["diverged"] = self.describe()
+        self.git(self.clone, "reset", "-q", "--hard", "HEAD~1")
+        # no connection to origin
+        good = self.git(self.clone, "remote", "get-url", "origin")
+        self.git(self.clone, "remote", "set-url", "origin", os.path.join(self.tmp.name, "nowhere.git"))
+        self.run_update()
+        cases["origin"] = self.describe()
+        self.git(self.clone, "remote", "set-url", "origin", good)
+        # a build is running
+        with open(self.cfg.lock_file, "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.run_update()
+        cases["build"] = self.describe()
+        # the installer fails
+        self.run_update(self.stub(code=2))
+        cases["installer"] = self.describe()
+        for name, r in cases.items():
+            self.assertEqual(("failed", "Update Failed", True), (r["tone"], r["heading"], r["log_open"]), name)
+        self.assertIn("changed on this server", cases["dirty"]["sentence"])
+        self.assertIn("Save or undo them on the server, then press Update Now.", cases["dirty"]["sentence"])
+        self.assertIn("Nothing was changed.", cases["dirty"]["sentence"])
+        self.assertIn("not on origin", cases["diverged"]["sentence"])
+        self.assertIn("Update it by hand on the server.", cases["diverged"]["sentence"])
+        self.assertEqual("The server could not reach origin, so it cannot tell whether there is anything new. Nothing was changed. "
+                         "Check the server's internet connection, then press Update Now again.", cases["origin"]["sentence"])
+        self.assertEqual("A map build or Free Up Storage is running. Nothing was changed. Press Update Now again when it has finished.",
+                         cases["build"]["sentence"])
+        self.assertIn("installer did not finish", cases["installer"]["sentence"])
+        self.assertIn("press Update Now again: it runs the installer again", cases["installer"]["sentence"])
+
+    def test_an_interrupted_update_and_a_helper_that_did_not_start(self):
+        updater.write_status(self.cfg, state="running", started=1001)
+        state, status = updater.state_of(self.cfg, 1000, live=False, now=1100)
+        r = updater.describe(state, status, None)
+        self.assertEqual(("failed", "Update Failed", True), (r["tone"], r["heading"], r["log_open"]))
+        self.assertEqual("The update was interrupted before it finished (the server may have restarted). Press Update Now again to finish it.", r["sentence"])
+        updater.write_status(self.cfg, state="idle", started=0)
+        state, status = updater.state_of(self.cfg, 1000, live=False, now=1000 + updater.WAIT + 1)
+        r = updater.describe(state, status, None)
+        self.assertEqual("failed", r["tone"])
+        self.assertIn("did not start", r["sentence"])
+
+    def test_an_interrupted_install_is_run_again_by_the_next_press(self):
+        # The run stopped after the files came in, before the installer ended: nothing is new, yet it must install.
+        self.publish()
+        script = os.path.join(self.tmp.name, "hang.sh")
+        with open(script, "w") as f:
+            f.write("exit 0\n")
+        self.git(self.clone, "pull", "-q", "--ff-only")
+        new = self.head()
+        updater.write_status(self.cfg, state="running", started=1, install_pending=True, to=new)
+        marker = os.path.join(self.tmp.name, "ran")
+        self.assertEqual("done", updater.run(self.cfg, self.stub(marker=marker)))
+        self.assertTrue(os.path.exists(marker))
+
+    def test_blocked_is_one_area_too_and_an_unset_up_server_has_none(self):
+        r = updater.describe("idle", {}, None, blocked="A map build, or Free Up Storage, is running. Update when it has finished.")
+        self.assertEqual(("failed", "Update Not Possible", False), (r["tone"], r["heading"], r["log_open"]))
+        self.assertIn("Update when it has finished", r["sentence"])
+        self.assertIsNone(updater.describe("failed", {"reason": "origin"}, None, blocked="x", installed=False))
+        self.assertIsNone(updater.describe("idle", {}, None))
+        # While one runs, "working" wins over any reason it could not be started again.
+        self.assertEqual("working", updater.describe("running", {"step": "Installing"}, None, blocked="x")["tone"])
+
+    def test_an_unknown_reason_still_says_something_and_points_to_the_log(self):
+        r = updater.describe("failed", {"reason": "other", "message": "The update stopped: boom"}, None)
+        self.assertEqual(("failed", True), (r["tone"], r["log_open"]))
+        self.assertIn("boom", r["sentence"])
+        self.assertIn("press Update Now again", r["sentence"])
+
+    def test_every_sentence_is_a_sentence_in_the_approved_terms(self):
+        spots = []
+        for state, status in (("running", {"step": "Installing"}), ("requested", {}), ("done", {"from": "a", "to": "b"}), ("current", {}),
+                              *(("failed", {"reason": k, "message": "m."}) for k in
+                                ("dirty", "diverged", "origin", "build_running", "merge", "installer", "installer_start", "interrupted", "helper", "other"))):
+            r = updater.describe(state, status, {"short": "abc1234", "date": "2026-01-02"})
+            spots.append(r)
+            self.assertTrue(r["sentence"].rstrip().endswith((".", "…")), r)
+            self.assertNotIn("  ", r["sentence"])
+            self.assertEqual(r["heading"], r["heading"].strip())
+            self.assertFalse({"box"} & set(r["sentence"].lower().split()), "'server', not 'box'")
+        self.assertEqual({"Update Running", "Starting Update", "Update Complete", "Already Up to Date", "Update Failed"}, {r["heading"] for r in spots})
 
 
 class StateTest(RepoTest):

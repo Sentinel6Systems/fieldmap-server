@@ -657,7 +657,17 @@ newest change, and its date) and one button, **Update Now**. Pressing it:
    or discarded);
 3. runs the installer the server was installed with, which rebuilds what changed and restarts the services.
 
-The page shows the step it is in and, at the end, the new version, or what went wrong with the last lines of the
+The result is one area on the page, with an icon, a heading and a sentence, so that no log has to be read:
+
+| Heading | Icon | What it says |
+|---|---|---|
+| **Update Running** (or **Starting Update**) | turning circle | The step it is in, and that you can leave the page. |
+| **Update Complete** | ✓ | The new version, and that nothing more is needed. |
+| **Already Up to Date** | ✓ | That nothing was changed and nothing more is needed. |
+| **Update Failed** | ✕ | What stopped it (files changed on the server, a copy that has diverged from origin, no connection to origin, a map build running, the installer failing) and what to do next. The log opens by itself. |
+| **Update Not Possible** | ✕ | Why **Update Now** cannot be pressed now, and what to do. |
+
+The **Update Log** is folded after a success. The page shows the step it is in and, at the end, the new version, or what went wrong with the last lines of the
 log. The services restart during an update, so the page may be unavailable for a moment; it carries on by itself.
 If the installer fails after the new files came in, fix what the log says and press **Update Now** again: it runs
 the installer again.

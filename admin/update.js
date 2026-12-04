@@ -45,10 +45,34 @@ const ago = t => {
 const when = t => new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-let last = null, pressed = false, lost = 0, timer = 0;
+let last = null, pressed = false, lost = 0, timer = 0, override = null, shownKey = "";
 
 function fact(name, ...value) {
   return [el("dt", { textContent: name }), el("dd", {}, ...value)];
+}
+
+// The result area. One place says how it went: tone working, ok or failed, each with its own icon,
+// colour and words (the heading), a sentence of what happened and what to do next, and the log, folded
+// unless it failed. The server (tools/updater.py describe) says what the heading and sentence are.
+const MARKS = { working: "", ok: "✓", failed: "✕" };
+function showResult(r) {
+  const card = $("result");
+  card.hidden = !r;
+  if (!r) { shownKey = ""; return; }
+  const key = JSON.stringify([r.tone, r.heading, r.sentence]);
+  const box = $("result-box");
+  if (key !== shownKey) {
+    shownKey = key;
+    box.className = `result ${r.tone}`;
+    // A failure is announced at once; the rest politely.
+    box.setAttribute("role", r.tone === "failed" ? "alert" : "status");
+    box.setAttribute("aria-live", r.tone === "failed" ? "assertive" : "polite");
+    box.setAttribute("aria-busy", r.tone === "working" ? "true" : "false");
+    $("result-mark").textContent = MARKS[r.tone] || "";
+    $("result-heading").textContent = r.heading;
+    $("result-sentence").textContent = r.sentence;
+    $("log-box").open = !!r.log_open;          // not again at each poll: a person may open or close it
+  }
 }
 
 function draw(s) {
@@ -67,7 +91,6 @@ function draw(s) {
     : behind > 0 ? `${plural(behind, "new change", "new changes")} on origin${s.checked ? ` (checked ${ago(s.checked)})` : ""}.`
     : s.checked ? `Up to date when last checked, ${ago(s.checked)}. Update Now asks origin again.` : "Update Now asks origin whether there is anything new.";
 
-  $("blocked").textContent = s.busy ? "" : (s.blocked || "");
   $("by-hand").hidden = s.installed;
   $("by-hand-command").textContent = s.by_hand;
   const go = $("go");
@@ -77,28 +100,19 @@ function draw(s) {
     ? "Update Now gets the newest software from origin, installs it and restarts the services. It never discards changes made on this server, and it stops if there are any. It cannot run while a map build is running."
     : "";
 
-  const panel = $("progress");
-  const show = s.busy || pressed || s.state === "done" || s.state === "current" || s.state === "failed";
-  panel.hidden = !show;
-  if (!show) return;
-  const working = s.busy || pressed;
-  $("progress-title").textContent = working ? "Updating…" : s.state === "done" ? "Updated" : s.state === "current" ? "Up to Date" : "Update Failed";
-  const lines = [];
-  if (working) lines.push(s.state === "requested" || (pressed && !s.busy) ? "Starting…" : s.step || "Working…");
-  else {
-    if (s.message) lines.push(s.message);
-    if (s.state === "done" && v) lines.push(`Now on version ${v.short} (${day(v.date)}).`);
-    if (s.finished) lines.push(`Finished ${when(s.finished)}.`);
-  }
-  $("progress-text").textContent = lines.join(" ");
-  $("progress-note").hidden = !working;
+  if (s.busy) override = null;
+  let r = s.result;
+  if (pressed && !s.busy && !override) r = { tone: "working", heading: "Starting Update", sentence: "Waiting for the server to start the update.", log_open: false };
+  else if (override && !s.busy) r = override;
+  showResult(r);
+  const lines = s.log || [];
+  $("log-box").hidden = !r || !lines.length;
   const log = $("log");
-  const text = (s.log || []).join("\n");
+  const text = lines.join("\n");
   if (log.textContent !== text) {
     log.textContent = text;
     log.scrollTop = log.scrollHeight;
   }
-  if (s.state === "failed") $("log-box").open = true;
 }
 
 async function poll() {
@@ -106,8 +120,7 @@ async function poll() {
   let again = 30000;
   try {
     const s = await api("api/update");
-    if (pressed && (s.busy || s.state !== "idle") && s.state !== "requested") pressed = false;
-    if (pressed && !s.busy && s.state === "failed") pressed = false;
+    if (pressed && (s.busy || s.state !== "idle")) pressed = false;
     draw(s);
     if (s.busy || pressed) again = 2000;
   } catch (err) {
@@ -116,25 +129,23 @@ async function poll() {
     lost++;
     again = 3000;
     if (last && (last.busy || pressed)) {
-      $("progress").hidden = false;
-      $("progress-title").textContent = "Updating…";
-      $("progress-text").textContent = "The server is restarting its services. Waiting for it to come back…";
+      showResult({ tone: "working", heading: "Update Running", sentence: "The server is restarting its services. Waiting for it to come back…", log_open: false });
     } else if (lost > 2) {
-      $("blocked").textContent = "The server does not answer. Check that the Map Builder service is running on the server.";
+      showResult({ tone: "failed", heading: "No Answer From Server", sentence: "The server does not answer. Check that it is on and that the Map Builder service is running, then reload this page.", log_open: false });
     }
   }
   timer = setTimeout(poll, again);
 }
 
 $("go").onclick = async () => {
-  $("blocked").textContent = "";
+  override = null;
   $("go").disabled = true;
   pressed = true;
   try {
     await api("api/update", {});
   } catch (err) {
     pressed = false;
-    $("blocked").textContent = err.message;
+    override = { tone: "failed", heading: "Update Not Possible", sentence: err.message, log_open: false };
   }
   poll();
 };

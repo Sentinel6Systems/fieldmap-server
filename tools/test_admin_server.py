@@ -479,6 +479,20 @@ class SoftwareUpdateTest(AdminServerBase):
             self.m.start_update()
         self.assertFalse(os.path.exists(self.request))
 
+    def test_the_status_carries_the_one_result_area(self):
+        self.assertIsNone(self.m.update_status()["result"], "nothing to say before the first update")
+        self.m.start_update()
+        r = self.m.update_status()["result"]
+        self.assertEqual(("working", "Starting Update"), (r["tone"], r["heading"]))
+        with open(os.path.join(self.clone, "app.txt"), "w") as f:
+            f.write("edited\n")
+        self.m.UPDATE_REQUESTED["at"] = None
+        r = self.m.update_status()["result"]
+        self.assertEqual(("failed", "Update Not Possible"), (r["tone"], r["heading"]))
+        self.assertIn("changed on this server", r["sentence"])
+        with mock.patch.object(self.m.updater, "installed", return_value=False):
+            self.assertIsNone(self.m.update_status()["result"], "the Not Set Up Yet card is the area then")
+
     def test_the_page_never_runs_anything_of_its_own_for_an_update(self):
         real = self.m.subprocess.Popen
         with mock.patch.object(self.m.subprocess, "Popen", wraps=real) as popen:
