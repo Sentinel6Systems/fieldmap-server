@@ -153,6 +153,13 @@ The panel beside the map has these tabs:
   100 m lines as you zoom in. Each line's digits are at the top and left edges of the map, and the 100 km
   square's name (such as 13S DC) stays in view at every zoom; zoomed far out, it shows the grid zones (such as 13S).
   While location sharing is on, **Set My Location** is under the switches.
+  **Map Data**, folded at the foot of the tab, tells you about the maps on this server: for each installed layer, what it
+  is, its **Source** (OpenStreetMap, the Copernicus 30 m or USGS 10 m elevation data, USGS 1 m lidar, US government
+  data), the regions it **Covers**, its **Detail** (the elevation data, the contour interval and units, the highest
+  zoom, the date of the OpenStreetMap data) and when it was **Built**. For the **Very High Resolution Area** it gives its
+  size and has **Show on Map**. It is the same reading of the installed files as the Map Builder's lines under each
+  layer, and a fact that a layer's file does not hold is left out. The section is on screen only (a print is
+  unchanged), and is not there on a server without the Map Builder.
 - **Markers**: **Add** puts markers, arrows, routes and shapes on the map, and the groups keep them (next sections).
 - **Print**: print sheets and atlases (see [Print a map](#print-a-map)).
 - **Terrain**: viewshed and radio coverage, when the server has elevation data (see

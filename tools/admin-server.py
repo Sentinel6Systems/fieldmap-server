@@ -9,6 +9,7 @@ data/admin/admin.sock, which the web front serves as /mapadmin/ (and on a port a
 ADMIN_PORT is set). It serves admin/ (the page), ui/ (the look every page shares) and:
 
   GET  /api/status     free disk space, what is on the device, the running or last build
+  GET  /api/mapdata    what each installed layer holds (open to all, like the map; the map's Map Data section)
   POST /api/estimate   space and time a selection needs      {regions, layers, options}
   POST /api/build      start a build                          {regions, layers, options, pause_ok}
   POST /api/cancel     stop the running build
@@ -964,6 +965,37 @@ def layers_status():
     return out
 
 
+MAP_DATA = {"at": 0, "value": []}
+
+
+def map_data():
+    """What the map's Layers tab shows under "Map Data": one entry for each installed layer, from the same
+    reading of the installed files as the Map Builder's lines (tools/layerfacts.py). Read-only and open to
+    whoever can open the map (GET /api/mapdata needs no sign-in), so it holds these facts and nothing about
+    the machine: no path, size, setting or option. Facts a file does not hold are left out."""
+    if time.time() - MAP_DATA["at"] < 20:
+        return MAP_DATA["value"]
+    layers, state, out = layers_status(), read_json(STATE, {}), []
+    for key in layerfacts.ORDER:
+        have = layers.get(key)
+        if not have or not have["present"]:
+            continue
+        path = os.path.join(DATA, LAYERS[key][1])
+        meta = {} if os.path.isdir(path) else (layerfacts.read_metadata(path) or {})
+        name, what = layerfacts.WHAT[key]
+        built = have.get("built")
+        # The record is trusted only while it is about this file; else the date the file itself carries.
+        built = time.strftime("%Y-%m-%d", time.gmtime(built)) if built else layerfacts.built_of(meta)
+        entry = {"key": key, "name": name, "what": what, "source": layerfacts.source_of(key, meta),
+                 "area": have.get("names") or None, "facts": have["facts"], "built": built}
+        box = layerfacts.box_of(key, meta)
+        if box:
+            entry["box"] = box
+        out.append(entry)
+    MAP_DATA.update(at=time.time(), value=out)
+    return out
+
+
 def status():
     base = DATA if os.path.isdir(DATA) else ROOT
     usage = shutil.disk_usage(base)
@@ -1105,6 +1137,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
+        if url.path == "/api/mapdata":
+            return self.send(200, {"layers": map_data()})        # open, like the map: only what the layers hold
         if url.path == "/api/status":
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})

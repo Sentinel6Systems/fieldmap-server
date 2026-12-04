@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Map Data on the map's Layers tab.** A folded section at the foot tells the map's user, for each installed layer, what
+  it is, where its data comes from, which regions it covers, what detail it holds (the elevation data, the contour
+  interval, the highest zoom, the date of the OpenStreetMap data) and when it was built, with **Show on Map** for the
+  Very High Resolution Area. It uses the same reading of the installed files as the Map Builder's lines
+  (`tools/layerfacts.py`), through `GET /mapadmin/api/mapdata`, which is open like the map and holds only these facts
+  (no path, size, setting or option). On screen only; a server without the Map Builder has no such section.
 - **The Map Builder says what level of detail each installed layer holds.** Under "Installed:" in step 2, a line says
   what the layer's file was built from, so nobody has to ask whether the contour lines came from the 30 m or the
   10 m elevation data: the elevation data (Contour Lines, Hillshade, Elevation Data), the contour interval and units,

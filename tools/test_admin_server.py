@@ -96,6 +96,73 @@ class AdminServerTest(AdminServerBase):
         os.makedirs(os.path.join(self.data, "routing"))
         self.assertEqual([], self.m.layers_status()["routing"]["facts"])
 
+    def layer_file(self, _file, **meta):
+        import sqlite3
+        db = sqlite3.connect(os.path.join(self.data, _file))
+        db.execute("CREATE TABLE metadata (name text, value text)")
+        db.executemany("INSERT INTO metadata VALUES (?, ?)", [(k.replace("__", ":"), str(v)) for k, v in meta.items()])
+        db.commit()
+        db.close()
+        return os.path.join(self.data, _file)
+
+    def test_map_data_has_an_entry_for_each_installed_layer_and_only_those(self):
+        self.m.MAP_DATA["at"] = 0
+        base = self.layer_file("basemap.mbtiles", bounds="-180,-85.05113,180,85.05113", fieldmap__osm_date="2026-12-01", fieldmap__language="en")
+        self.layer_file("contours.mbtiles", name="Contours (m)", attribution="Copernicus DEM (c) ESA", maxzoom="14", fieldmap__built="2026-11-20")
+        with open(os.path.join(self.data, "hillshade.mbtiles"), "w") as f:
+            f.write("not a database")                  # present, but says nothing: still an entry, with nothing to say
+        built = int(time.time()) - 86400 * 3
+        os.utime(base, (built, built))
+        self.m.write_json(self.m.STATE, {"basemap": {"names": ["Alpha", "Beta"], "built": built, "mtime": self.m.layer_mtime("basemap")}})
+        entries = {e["key"]: e for e in self.m.map_data()}
+        self.assertEqual(["basemap", "contours", "hillshade"], list(entries), "in the Map Builder's order; the others are not installed")
+        self.assertEqual(
+            {"key": "basemap", "name": "Base Map", "what": "Roads, towns, rivers, borders and place names.", "source": "OpenStreetMap contributors",
+             "area": ["Alpha", "Beta"], "facts": ["OpenStreetMap data from 2026-12-01", "World Overview included", "Place names in English"],
+             "built": time.strftime("%Y-%m-%d", time.gmtime(built))}, entries["basemap"])
+        c = entries["contours"]
+        self.assertEqual(("Calculated from Copernicus DEM, a 30 m satellite elevation model", None, "2026-11-20"), (c["source"], c["area"], c["built"]))
+        self.assertEqual(["Elevation data: 30 m satellite", "Interval 20 m, index lines every 100 m", "Highest zoom: 14"], c["facts"])
+        h = entries["hillshade"]
+        self.assertEqual(([], None, None, None), (h["facts"], h["source"], h["area"], h["built"]))
+
+    def test_the_very_high_resolution_area_can_be_shown_on_the_map(self):
+        self.m.MAP_DATA["at"] = 0
+        self.layer_file("hillshade-detail.mbtiles", bounds="9.9,44.9,10.1,45.1", maxzoom="17")
+        entry = self.m.map_data()[0]
+        self.assertEqual(("detail", "Very High Resolution Area", [9.9, 44.9, 10.1, 45.1]), (entry["key"], entry["name"], entry["box"]))
+
+    def test_map_data_holds_nothing_about_the_machine(self):
+        self.m.MAP_DATA["at"] = 0
+        self.layer_file("basemap.mbtiles", bounds="-76,38,-74,40", attribution="x")
+        self.m.write_json(self.m.STATE, {"basemap": {"names": ["Alpha"], "built": 1, "options": {"terrain": "1m", "language": "en"}, "mtime": self.m.layer_mtime("basemap")}})
+        text = json.dumps(self.m.map_data())
+        for private in (self.data, self.root, "size_gb", "options", "terrain", "pause", "free_gb", "mtime", "/"):
+            self.assertNotIn(private, text.replace("Roads, towns, rivers, borders and place names.", "").replace("2026", ""), private)
+
+    def test_the_endpoint_is_open_but_the_rest_still_asks_for_the_access_code(self):
+        import http.client
+        self.m.MAP_DATA["at"] = 0
+        self.layer_file("basemap.mbtiles", bounds="-76,38,-74,40")
+        os.environ["ADMIN_PIN"] = "1234"
+        server = self.m.ThreadingHTTPServer(("127.0.0.1", 0), self.m.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        def get(path):
+            c = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            c.request("GET", path)
+            r = c.getresponse()
+            body = r.read()
+            c.close()
+            return r.status, body
+        status, body = get("/api/mapdata")
+        self.assertEqual(200, status)
+        self.assertEqual(["basemap"], [e["key"] for e in json.loads(body)["layers"]])
+        self.assertEqual(401, get("/api/status")[0])
+        self.assertEqual(401, get("/api/update")[0])
+        self.assertEqual(401, get("/api/cleanup")[0])
+
     def test_installed_names_of_an_older_record(self):
         path = os.path.join(self.data, "basemap.mbtiles")
         with open(path, "wb") as f:

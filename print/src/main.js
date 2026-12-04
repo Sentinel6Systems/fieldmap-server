@@ -1592,6 +1592,43 @@ function renderLayerPanel() {
   $("layers-summary").textContent = hidden ? `${hidden} hidden` : "";
 }
 $("layers-reset").onclick = () => { state.layers = { ...LAYER_DEFAULTS }; saveSettings(); redraw(); renderLayerPanel(); renderLiveSwitches(); renderRouteSwitches(); drawRoutes(); renderTerrainSwitch(); drawLive(); drawGrid(); if (terrain) terrain.refresh(); };
+/* ---------- Map Data ---------- */
+// Where the installed maps come from, what area they cover and what detail they hold: one entry for each
+// installed layer, from the Map Builder's reading of the files (GET /mapadmin/api/mapdata, open like the
+// map). Without the Map Builder there is no such answer, and no section.
+async function loadMapData() {
+  let layers = [];
+  try {
+    const r = await fetch("/mapadmin/api/mapdata", { cache: "no-store" });
+    const data = r.ok ? await r.json() : null;
+    if (data && Array.isArray(data.layers)) layers = data.layers;
+  } catch { /* no Map Builder, or no connection */ }
+  $("map-data").hidden = !layers.length;
+  $("map-data-summary").textContent = layers.length ? `${layers.length} layer${layers.length === 1 ? "" : "s"}` : "";
+  const text = (tag, className, value) => Object.assign(document.createElement(tag), { className, textContent: value });
+  const entries = layers.map((l) => {
+    const box = document.createElement("div");
+    box.className = "md-entry";
+    box.append(text("h3", "", l.name), text("p", "md-what", l.what));
+    const dl = document.createElement("dl");
+    const row = (name, value) => { if (value) dl.append(text("dt", "", name), text("dd", "", value)); };
+    row("Source", l.source);
+    row("Covers", Array.isArray(l.area) && l.area.length ? l.area.join(", ") : "");
+    row("Detail", Array.isArray(l.facts) ? l.facts.join(" · ") : "");
+    row("Built", l.built);
+    box.append(dl);
+    if (Array.isArray(l.box) && l.box.length === 4) {
+      const show = Object.assign(document.createElement("button"), { type: "button", className: "secondary compact", textContent: "Show on Map" });
+      show.onclick = () => map.fitBounds([[l.box[0], l.box[1]], [l.box[2], l.box[3]]], { padding: panelPadding(), duration: 400 });
+      box.append(show);
+    }
+    return box;
+  });
+  $("map-data-list").replaceChildren(...entries);
+}
+$("map-data").addEventListener("toggle", () => { if ($("map-data").open) loadMapData(); });
+loadMapData();
+
 /** The Analysis Overlay switch, at the top of the Terrain Analysis view. */
 function renderTerrainSwitch() {
   if (!terrain || !terrain.available) return;

@@ -158,6 +158,57 @@ def facts(key, meta):
     return out
 
 
+# Where each kind of data comes from, in words for the map's user (the map's Layers tab, "Map Data").
+DEM_SOURCES = {
+    "usgs": "USGS 3D Elevation Program (10 m), with Copernicus DEM (30 m satellite) where USGS has none",
+    "copernicus": "Copernicus DEM, a 30 m satellite elevation model",
+    "usgs1m": "USGS 3D Elevation Program, 1 m lidar (bare ground)",
+}
+WHAT = {
+    "basemap": ("Base Map", "Roads, towns, rivers, borders and place names."),
+    "contours": ("Contour Lines", "Elevation lines, as on a topographic map."),
+    "hillshade": ("Hillshade", "Shading that makes hills and valleys easy to see."),
+    "detail": ("Very High Resolution Area", "Very sharp hillshade for one small area."),
+    "elevation": ("Elevation Data", "Elevation values for the terrain tools: viewshed and radio coverage."),
+    "extras": ("Printed Map Details", "Power lines, fences, towers, springs and other landmarks."),
+    "usdata": ("US Government Data", "Aircraft obstacles, official place names, survey marks and public land."),
+    "routing": ("Routing Data", "Offline route planning on roads and trails in the Fieldmap app."),
+}
+ORDER = tuple(WHAT)
+TAGS = re.compile(r"<[^>]*>")
+
+
+def source_of(key, meta):
+    """Where the layer's data comes from, as its file says (or the layer is defined by); None when unknown."""
+    dem = dem_of(key, meta or {})
+    if key in ("contours", "hillshade", "elevation"):
+        if dem in ("usgs", "copernicus"):
+            return ("Calculated from " if key != "elevation" else "") + DEM_SOURCES[dem]
+        return ((meta or {}).get(PREFIX + "source") or "").strip() or None
+    if key == "detail":
+        return DEM_SOURCES["usgs1m"]
+    if key in ("basemap", "extras"):
+        return "OpenStreetMap contributors"
+    if key == "usdata":
+        text = TAGS.sub("", (meta or {}).get("attribution", "")).strip()
+        return text or "US government data"
+    if key == "routing":
+        return "BRouter routing data (brouter.de), made from OpenStreetMap"
+    return None
+
+
+def built_of(meta):
+    """The date a file says it was built, "2026-11-20", or None."""
+    m = DATE.match((meta or {}).get(PREFIX + "built") or "")
+    return m.group(1) if m else None
+
+
+def box_of(key, meta):
+    """[west, south, east, north] of the very high resolution area, to show it on the map; None otherwise."""
+    b = bounds_of(meta or {}) if key == "detail" else None
+    return [round(v, 5) for v in b] if b and b[0] < b[2] and b[1] < b[3] else None
+
+
 _seen = {}
 
 

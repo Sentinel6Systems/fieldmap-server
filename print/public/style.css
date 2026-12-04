@@ -287,3 +287,13 @@ details.terrain-more[open] { display: flex; flex-direction: column; gap: 6px; }
   .dbody { padding: 10px 12px 16px; }
   .swatch { height: 32px; min-height: 32px; }
 }
+
+/* Map Data (Layers tab): one entry for each installed layer. */
+.md-entry { padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.md-entry:first-child { border-top: 0; }
+.md-entry h3 { margin: 0; color: var(--ink); }
+.md-entry .md-what { margin: 2px 0 4px; color: var(--muted); }
+.md-entry dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; }
+.md-entry dt { color: var(--muted); }
+.md-entry dd { margin: 0; overflow-wrap: anywhere; }
+.md-entry button { margin-top: 6px; }

@@ -164,6 +164,34 @@ class FactsTest(unittest.TestCase):
         self.assertEqual(["Interval 20 m, index lines every 100 m", "Highest zoom: 14"], lf.describe("contours", path))
 
 
+class AboutTest(unittest.TestCase):
+    """Where a layer's data comes from, when it was built, and where the very high resolution area is."""
+
+    def test_the_source_follows_the_data_the_file_names(self):
+        self.assertEqual("Calculated from USGS 3D Elevation Program (10 m), with Copernicus DEM (30 m satellite) where USGS has none",
+                         lf.source_of("contours", {"attribution": USGS}))
+        self.assertEqual("Calculated from Copernicus DEM, a 30 m satellite elevation model", lf.source_of("hillshade", {"attribution": COPERNICUS}))
+        self.assertEqual("USGS 3D Elevation Program, 1 m lidar (bare ground)", lf.source_of("detail", {}))
+        self.assertEqual("Copernicus DEM, a 30 m satellite elevation model", lf.source_of("elevation", {"fieldmap:source": "Copernicus GLO-30"}))
+        self.assertEqual("Some Survey", lf.source_of("elevation", {"fieldmap:source": "Some Survey"}))
+        self.assertIsNone(lf.source_of("contours", {"name": "terrain"}), "not guessed")
+        self.assertEqual("OpenStreetMap contributors", lf.source_of("basemap", {}))
+        self.assertEqual("OpenStreetMap contributors", lf.source_of("extras", None))
+
+    def test_us_government_data_names_its_credits_without_markup(self):
+        self.assertEqual("US public domain: FAA DOF, USGS GNIS", lf.source_of("usdata", {"attribution": "US public domain: <b>FAA DOF</b>, USGS GNIS"}))
+        self.assertEqual("US government data", lf.source_of("usdata", {}))
+
+    def test_built_and_box(self):
+        self.assertEqual("2026-11-20", lf.built_of({"fieldmap:built": "2026-11-20"}))
+        self.assertIsNone(lf.built_of({"fieldmap:built": "last week"}))
+        self.assertIsNone(lf.built_of(None))
+        self.assertEqual([9.9, 44.9, 10.1, 45.1], lf.box_of("detail", {"bounds": "9.9,44.9,10.1,45.1"}))
+        self.assertIsNone(lf.box_of("contours", {"bounds": "9.9,44.9,10.1,45.1"}), "only the very high resolution area is shown")
+        self.assertIsNone(lf.box_of("detail", {"bounds": "10,45,9,44"}))
+        self.assertIsNone(lf.box_of("detail", {}))
+
+
 class StampTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
