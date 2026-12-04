@@ -470,9 +470,19 @@ function drawList() {
 }
 $("search").addEventListener("input", drawList);
 
+// Clear All: the selection only, as if every chip's × was pressed. Nothing installed or downloaded changes.
+$("clear-regions").onclick = () => {
+  chosen.clear();
+  closeSheet();
+  save();
+  draw();
+  refresh();
+};
+
 function drawChosen() {
   const ul = $("chosen");
   ul.replaceChildren();
+  $("clear-regions").hidden = !chosen.size;
   if (!chosen.size) return ul.append(el("li", { className: "none", textContent: "No regions selected. Click a region on the map." }));
   for (const id of [...chosen].sort((a, b) => REG[a].name.localeCompare(REG[b].name)))
     ul.append(el("li", {}, REG[id].name, el("button", { textContent: "×", title: `Remove ${REG[id].name}`, ariaLabel: `Remove ${REG[id].name}`, onclick: () => toggle(id) })));

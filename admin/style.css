@@ -92,6 +92,8 @@ label { font-weight: 600; display: block; margin: 10px 0 4px; }
 .list button { min-height: 34px; padding: 3px 10px; font-size: 14px; white-space: nowrap; }
 .list button.on { background: var(--sig); color: var(--on-sig); border-color: var(--sig); }
 .list .empty { color: var(--muted); padding: 10px; }
+.chosen-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.chosen-head button { min-height: 30px; padding: 0 12px; }
 .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .chips li { background: var(--panel2); border: 1px solid var(--sig); padding: 3px 4px 3px 12px; display: flex; align-items: center; gap: 8px; }
 .chips li.none { background: none; border: 0; color: var(--muted); padding-left: 0; }

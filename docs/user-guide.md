@@ -67,7 +67,8 @@ After that, the maps work with no internet.
 1. Open **Admin** › **Map Builder**.
 2. **Select Regions.** Click a region on the map (a country, or a state or province of a large country) to select
    it; click it again to remove it. For a large region you can take all of it or only some parts. You can also use
-   **Search Regions**.
+   **Search Regions**. The map keeps the regions of the last visit; **Clear All**, beside **Selected Regions**,
+   removes them all at once (installed layers and downloaded data stay as they are).
 3. **Select Layers.** Each line is one layer: the base map, contour lines, hillshade, elevation data (needed for the
    terrain tools), extra map features, **Routing Data** (needed for routes along roads and trails), and US
    government data for regions in the United States. Press **?** beside a line to read about it. Under **Terrain

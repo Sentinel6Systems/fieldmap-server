@@ -2,6 +2,9 @@
 
 ## Since v1.0.0
 
+- **Map Builder: Clear All regions.** The page keeps the regions of the last visit, and the only way to start a new
+  selection was to press the × on every region. **Clear All**, beside **Selected Regions** (shown only while a
+  region is selected), empties the selection in one press. It changes nothing that is installed or downloaded.
 - **The map follows six more things of the app.** *Coordinate Format* (Settings in the Markers tab: MGRS, UTM,
   Decimal Degrees, Degrees Minutes Seconds) sets how every position on screen is written, kept in the browser;
   printed sheets stay MGRS. A route's row has *Legs* (distance and magnetic and grid bearing of each leg) and its
