@@ -329,6 +329,7 @@ for _ in range(200):
     fi
     echo "Location sharing and messages are enabled separately under Admin > Services (disabled by default)."
     echo "Push-to-talk too, in its own section on the same page (disabled by default)."
+    echo "Mesh Radio (Meshtastic radios) too, once location sharing is enabled (disabled by default)."
     ;;
 
 status)

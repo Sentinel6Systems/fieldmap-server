@@ -266,6 +266,20 @@
       <h3>Active Devices</h3>
       <div id="people"></div>
       <p class="quiet" id="share-markers"></p>
+    </div>
+  </section>
+
+  <!-- Mesh Radio: optional, off at first. While it is off the app hides it and the server gives out no channel. -->
+  <section class="card" id="mesh-card" data-for="services" hidden>
+    <div class="switch">
+      <h2>Mesh Radio</h2>
+      <span class="state" id="mesh-state"></span>
+      <button id="mesh-toggle" type="button"></button>
+    </div>
+    <p>Devices with a Meshtastic radio share locations, markers and messages through it when they cannot reach the server.
+      <b>Needs Location Sharing and Messages.</b></p>
+    <p class="quiet" id="mesh-switch-text"></p>
+    <div id="mesh-now" hidden>
       <h3>Mesh Radio Channel</h3>
       <p class="quiet" id="mesh-text"></p>
       <div class="row"><button id="mesh-new" type="button">New Channel Key</button></div>
@@ -510,7 +524,7 @@
     $("share-card").hidden = !share || share.service !== "fieldmap-share";
     noServices.share = $("share-card").hidden;
     $("no-services").hidden = !(noServices.share && noServices.voice);
-    if ($("share-card").hidden) return;
+    if ($("share-card").hidden) { $("mesh-card").hidden = true; return; }
     if (share.pin) $("code-card").hidden = false;
     const on = share.enabled;
     $("share-state").textContent = on ? "Enabled" : "Disabled";
@@ -530,6 +544,20 @@
       return row;
     }) : [Object.assign(document.createElement("p"), { className: "quiet", textContent: "No active devices." })]));
     $("share-markers").textContent = `Shared markers: ${share.markers}`;
+    // Mesh Radio: its own switch (off at first); the channel is shown only while it is on.
+    const meshOn = share.meshEnabled === true;
+    $("mesh-card").hidden = false;
+    $("mesh-state").textContent = meshOn ? "Enabled" : "Disabled";
+    $("mesh-state").className = "state" + (meshOn ? " on" : "");
+    $("mesh-toggle").textContent = meshOn ? "Disable" : "Enable";
+    $("mesh-toggle").className = meshOn ? "danger" : "primary";
+    $("mesh-toggle").disabled = !on && !meshOn;
+    $("mesh-switch-text").textContent = !on
+      ? "Location Sharing and Messages are disabled, so Mesh Radio is not available. Enable them first." + (meshOn ? " The Mesh Radio switch is on and takes effect when they are enabled." : "")
+      : meshOn
+        ? "Enabled for devices on the local network and paired remote devices that have a Meshtastic radio paired in the app (Menu > Mesh Radio)."
+        : "Disabled: the app hides Mesh Radio and the server gives out no channel. The channel and its key are kept, so enabling it again brings back the same channel.";
+    $("mesh-now").hidden = !(on && meshOn);
     $("mesh-text").textContent = "Devices use this private channel to share over Meshtastic radios when they cannot reach the server. " +
       "Each device gets it by itself when the app connects to the server, on the local network too: no pairing needed. " +
       `Key created: ${when(share.mesh && share.mesh.made)}`;
@@ -586,6 +614,11 @@
   };
   $("voice-delete").onclick = () => {
     if (confirm("Delete all push-to-talk recordings from the server? This cannot be undone.")) act(VOICE, { deleteClips: true });
+  };
+  $("mesh-toggle").onclick = () => {
+    const on = $("mesh-state").textContent === "Enabled";
+    if (on && !confirm("Disable Mesh Radio for all devices? The channel and its key are kept. Devices hide Mesh Radio the next time they connect to the server.")) return;
+    act(SHARE, { mesh: !on });
   };
   $("mesh-new").onclick = () => {
     if (!confirm("Create a new channel key? Use this when a radio is lost. Each device must connect to the server once to pick up the new key; until then it cannot share over the mesh.")) return;

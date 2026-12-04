@@ -510,10 +510,12 @@
     <p>Press <b>Admin</b>, <b>Services</b>, then <b>Enable</b> under <b>Location Sharing and Messages</b>.
       Messages work at once; nobody has to share their own location to send them. <b>Active Devices</b>
       lists who is sharing. <b>Disable</b> stops it for everyone.</p>
-    <p>Under it, <b>Mesh Radio Channel</b> is the private channel that devices with Meshtastic radios use when they
-      can't reach the server. Each device gets it by itself when the app connects to the server on the local network;
-      pairing is not needed. If a radio is lost, press <b>New Channel Key</b>. Each device then has to connect to the
-      server once to get the new key before it can share over the mesh again.</p>
+    <p><b>Mesh Radio</b> is optional and off at first (the app hides it). To use devices with Meshtastic radios when they
+      can't reach the server, press <b>Enable</b> under <b>Mesh Radio</b> on the same page, after enabling Location
+      Sharing and Messages. <b>Mesh Radio Channel</b> is then the private channel they use. Each device gets it by itself
+      when the app connects to the server on the local network; pairing is not needed. <b>Disable</b> hides Mesh Radio
+      again and keeps the channel. If a radio is lost, press <b>New Channel Key</b>. Each device then has to connect to
+      the server once to get the new key before it can share over the mesh again.</p>
     <div class="caution"><b>Caution</b>There is no sign-in. Don't enable location sharing on a network that strangers
       can join: everyone on the local network can see the shared locations.</div>
 

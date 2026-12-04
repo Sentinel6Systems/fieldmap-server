@@ -510,12 +510,16 @@ On the local network every device can take part; from the internet, only paired 
 enabled. The server does not store locations: a location disappears about two minutes after a device stops
 sending. Shared items stay on the server until someone deletes them.
 
-**Mesh radio channel.** Devices with a Meshtastic radio can keep sharing locations, markers and messages over the
-radio when they can't reach the server. The server gives them a private channel: under **Location Sharing and
-Messages** on the Services page, **Mesh Radio Channel** shows when its key was created. Devices pick it up by themselves when the app connects to the
-server on the local network (pairing is not needed; paired devices also get it from outside). They connect to the
-server. If a radio is lost, press **New Channel Key**; each device then has to connect to the server once to get
-the new key before it can share over the mesh again.
+**Mesh Radio (optional).** Devices with a Meshtastic radio can keep sharing locations, markers and messages over the
+radio when they can't reach the server. It is **off at first**, and the app hides Mesh Radio while it is off. Switch
+it on under **Admin** › **Services**: **Enable** under **Mesh Radio**, once **Location Sharing and Messages** is
+enabled (it needs that; the page says so while sharing is off). The server then gives the devices a private channel,
+and under **Mesh Radio**, **Mesh Radio Channel** shows when its key was created. Devices pick it up by themselves when
+the app connects to the server on the local network (pairing is not needed; paired devices also get it from
+outside). **Disable** hides Mesh Radio in the app again the next time a device connects to the server; the channel and
+its key are kept, so enabling it later brings back the same channel and radios that have it keep working. If a radio
+is lost, press **New Channel Key** (while Mesh Radio is enabled); each device then has to connect to the server once to
+get the new key before it can share over the mesh again.
 
 > **Caution:** There is no sign-in. While location sharing is enabled, anyone on the local network can see the
 > shared locations. Don't enable it on a network that strangers can join.

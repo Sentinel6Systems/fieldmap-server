@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Mesh Radio is optional, and off at first.** Admin › Services has a **Mesh Radio** switch, like Location Sharing and
+  Push-to-Talk; it needs Location Sharing and Messages, and says so while sharing is off. While it is off the
+  **Mesh Radio Channel** block is hidden, `GET /mapshare/mesh` answers 404 and `GET /mapshare/info` leaves out the
+  channel's `mesh` rev, so the app hides Mesh Radio; `/info` says `"meshEnabled"` while sharing is on. `POST /admin`
+  takes `{"mesh": true|false}`. The stored channel and key are kept, so switching it on again brings back the same
+  channel. A server that already had a channel starts with it off. `scripts/remote.sh status` has a Mesh Radio line.
 - **Map Data on the map's Layers tab.** A folded section at the foot tells the map's user, for each installed layer, what
   it is, where its data comes from, which regions it covers, what detail it holds (the elevation data, the contour
   interval, the highest zoom, the date of the OpenStreetMap data) and when it was built, with **Show on Map** for the

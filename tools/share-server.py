@@ -11,7 +11,8 @@ Off until the owner switches it on, on the Devices page. While off, the box take
 and gives nothing out.
 
 What it answers (the web server and the gateway put /mapshare/ in front):
-  GET    /info             {"version", "enabled", "interval", "stale"}, also while off
+  GET    /info             {"version", "enabled", "interval", "stale"}, also while off; while on also
+                           "meshEnabled" (the Mesh Radio switch) and, only when that is true, "mesh" (the channel's rev)
   POST   /position         a phone's position; kept in memory only, dropped when stale
   POST   /leave            {"uid"}: that position is gone at once
   GET    /state[?since=n]  every position, and the shared markers (all, or those changed since)
@@ -19,7 +20,8 @@ What it answers (the web server and the gateway put /mapshare/ in front):
                            LineString of two points, as the print tool makes them), or a route
                            (a LineString of up to 30 points, fieldmap.kind "route"); kept on disk
   DELETE /markers/<id>
-  GET    /mesh             the server's mesh radio channel (a secret, see "The mesh radio channel")
+  GET    /mesh             the server's mesh radio channel (a secret, see "The mesh radio channel"); 404 while
+                           the Mesh Radio switch is off, or sharing is
   POST   /messages         a short text message, to one device (its uid) or to everybody ("*")
   GET    /messages?for=<uid>[,<uid>...][&since=<seq>]
                            the messages for those devices (and to everybody) after seq, which
@@ -27,7 +29,8 @@ What it answers (the web server and the gateway put /mapshare/ in front):
                            to everybody ("groupDelivered": {id: [uids]})
   POST   /messages/delivered {"ids": [...], "by": "<uid>"}: these messages reached that device
   GET    /admin            for the Devices page: the switch, who is sharing right now
-  POST   /admin            {"on": true|false}: the switch; {"newMeshKey": true}: a new channel key
+  POST   /admin            {"on": true|false}: the switch; {"mesh": true|false}: the Mesh Radio switch (off at
+                           first, also on a server that has a channel); {"newMeshKey": true}: a new channel key
 
 Who may ask:
   * through the box's web server, which puts the caller's address in X-Real-IP: callers on
@@ -118,6 +121,7 @@ lock = threading.RLock()
 # is taken before `lock`, never inside it.
 disk = threading.Lock()
 on = False                      # the switch; read from SETTINGS when the service starts
+mesh_on = False                 # the Mesh Radio switch: off until it is switched on; the channel is kept while off
 mesh = {}                       # the mesh radio channel, read from MESH (made when there is none)
 messages = {"seq": 0, "list": [], "delivered": {}}  # read from MESSAGES; see "Messages"
 positions = {}                  # uid -> {"position": {...}, "at": clock(), "outside": bool, "caller": key}
@@ -128,22 +132,38 @@ floor = 0                       # removals up to this rev are no longer remember
 # ---------- the switch ----------
 
 def load_settings():
-    """Reads the switch: off unless the file says on."""
-    global on
-    on = servicekit.read_settings(SETTINGS).get("enabled") is True
+    """Reads the switches: off unless the file says on."""
+    global on, mesh_on
+    saved = servicekit.read_settings(SETTINGS)
+    on = saved.get("enabled") is True
+    mesh_on = saved.get("mesh") is True
     return on
+
+
+def save_settings(enabled, mesh_enabled):
+    with disk:
+        write_private(SETTINGS, json.dumps({"enabled": bool(enabled), "mesh": bool(mesh_enabled)}).encode())
 
 
 def set_enabled(value):
     """Off: every position is dropped at once and nothing is taken or given until it is on
     again. The shared markers stay on the disk."""
     global on
-    with disk:
-        write_private(SETTINGS, json.dumps({"enabled": bool(value)}).encode())
+    save_settings(value, mesh_on)
     with lock:
         on = bool(value)
         if not on:
             positions.clear()
+
+
+def set_mesh(value):
+    """The Mesh Radio switch. Off: the channel is not given out (GET /mesh is 404, /info does not say its
+    rev); the channel and its key stay as they are, so that switching it on again brings back the same one
+    and the radios that have it keep working."""
+    global mesh_on
+    save_settings(on, value)
+    with lock:
+        mesh_on = bool(value)
 
 
 # ---------- the mesh radio channel ----------
@@ -154,8 +174,9 @@ def set_enabled(value):
 # (at home, or as a paired device from outside) and writes them into its radio; the radios
 # then carry positions and markers between the devices with no server at all. The key is
 # given out exactly as positions are: to the local network and to paired devices, and only
-# while Location Sharing is enabled. "New Channel Key" on the Services page makes another one,
-# for a radio that was lost: each device picks it up the next time it reaches the server.
+# while Location Sharing is enabled and the Mesh Radio switch is on (Admin > Services; off at first).
+# "New Channel Key" on the Services page makes another one, for a radio that was lost: each device
+# picks it up the next time it reaches the server. Switching Mesh Radio off keeps the channel.
 
 def new_mesh():
     """A new channel: a name of 9 characters (Meshtastic takes up to 11) and 32 random bytes."""
@@ -640,8 +661,12 @@ class Handler(servicekit.Handler):
         if url.path == "/admin":
             return self.admin(who)
         if url.path == "/info":
-            # "mesh": the channel's rev, for a device to tell that it changed; never the key.
-            return 200, {"version": VERSION, "enabled": on, "interval": INTERVAL, "stale": STALE, **({"mesh": channel()["rev"], "messages": True} if on else {})}
+            # "meshEnabled": the Mesh Radio switch. "mesh": the channel's rev, for a device to tell that it changed
+            # (only while the switch is on); never the key.
+            return 200, {"version": VERSION, "enabled": on, "interval": INTERVAL, "stale": STALE,
+                         **({"meshEnabled": mesh_on, "messages": True, **({"mesh": channel()["rev"]} if mesh_on else {})} if on else {})}
+        if url.path == "/mesh" and not (on and mesh_on):
+            raise Refused(404, "Mesh Radio is not enabled on this server.")
         if not on:
             return 503, {"enabled": False}
         if url.path == "/mesh":
@@ -689,23 +714,28 @@ class Handler(servicekit.Handler):
         if self.command == "POST":
             body = self.body(ADMIN_BYTES)
             renew = isinstance(body, dict) and body.get("newMeshKey") is True
-            if not isinstance(body, dict) or not (renew or isinstance(body.get("on"), bool)):
-                raise Refused(400, "on must be true or false.")
+            if not isinstance(body, dict) or not (renew or isinstance(body.get("on"), bool) or isinstance(body.get("mesh"), bool)):
+                raise Refused(400, "on and mesh must be true or false.")
             if not allow("switch", who, RATE_SWITCH):
                 raise Refused(429, "Too many requests. Try again in 1 minute.")
             pin = setting("REMOTE_PIN")
             if pin and not secrets.compare_digest(str(body.get("pin", "")).strip().encode(), pin.encode()):
                 return 403, {"error": "Incorrect access code.", "pin": True}
             if renew:
+                if not mesh_on:
+                    raise Refused(409, "Switch Mesh Radio on first.")
                 new_mesh_key()
                 print("New mesh radio channel key.", flush=True)
-            else:
+            if isinstance(body.get("on"), bool):
                 set_enabled(body["on"])
                 print("Location sharing " + ("enabled." if on else "disabled."), flush=True)
+            if isinstance(body.get("mesh"), bool):
+                set_mesh(body["mesh"])
+                print("Mesh radio " + ("enabled." if mesh_on else "disabled (the channel is kept)."), flush=True)
         with lock:
             return 200, {"service": "fieldmap-share", "version": VERSION, "enabled": on, "pin": bool(setting("REMOTE_PIN")),
                          "interval": INTERVAL, "stale": STALE, "people": people(), "markers": len(markers),
-                         "mesh": {"made": channel()["made"]}}
+                         "meshEnabled": mesh_on, "mesh": {"made": channel()["made"]}}
 
 
 class Server(servicekit.Server):
@@ -769,6 +799,7 @@ def main():
         except (OSError, ValueError, KeyError, TypeError):
             count = 0
         print("Location Sharing:           " + ("Enabled" if load_settings() else "Disabled (Admin > Services)") + f"; shared markers: {count}")
+        print("Mesh Radio:                 " + ("Enabled" if mesh_on else "Disabled (Admin > Services)"))
 
 
 if __name__ == "__main__":

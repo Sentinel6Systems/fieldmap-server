@@ -167,7 +167,8 @@ class ShareServerTest(unittest.TestCase):
 
     # ---------- the mesh radio channel ----------
 
-    def test_the_mesh_channel_goes_to_local_and_paired_devices_while_sharing_is_on(self):
+    def test_the_mesh_channel_goes_to_local_and_paired_devices_while_sharing_and_mesh_radio_are_on(self):
+        self.ss.set_mesh(True)
         for headers in (HOME, OUTSIDE):
             r = self.ask("GET", "/mesh", headers=headers)
             self.assertEqual(200, r.status)
@@ -181,10 +182,12 @@ class ShareServerTest(unittest.TestCase):
         self.assertEqual(403, self.ask("GET", "/mesh", headers={"X-Real-IP": "203.0.113.9"}).status)
         self.assertEqual(405, self.ask("POST", "/mesh", {}).status)
         self.ss.set_enabled(False)
-        self.assertEqual(503, self.ask("GET", "/mesh").status)
-        self.assertNotIn("mesh", self.ask("GET", "/info").body)
+        self.assertEqual(404, self.ask("GET", "/mesh").status, "sharing off: not there")
+        for key in ("mesh", "meshEnabled", "messages"):
+            self.assertNotIn(key, self.ask("GET", "/info").body)
 
     def test_info_tells_a_change_of_the_channel_but_never_the_key(self):
+        self.ss.set_mesh(True)
         channel = self.ask("GET", "/mesh").body
         info = self.ask("GET", "/info").body
         self.assertEqual(channel["rev"], info["mesh"])
@@ -192,6 +195,7 @@ class ShareServerTest(unittest.TestCase):
         self.assertNotIn(channel["psk"], json.dumps(self.ask("GET", "/admin").body))
 
     def test_the_channel_is_kept_and_a_new_key_replaces_it(self):
+        self.ss.set_mesh(True)
         first = self.ask("GET", "/mesh").body
         self.ss.mesh = {}
         self.assertEqual(first, self.ask("GET", "/mesh").body, "read again after a restart")
@@ -199,6 +203,7 @@ class ShareServerTest(unittest.TestCase):
         r = self.ask("POST", "/admin", {"newMeshKey": True})
         self.assertEqual(200, r.status)
         self.assertTrue(r.body["enabled"], "the switch is left as it was")
+        self.assertTrue(r.body["meshEnabled"])
         second = self.ask("GET", "/mesh").body
         self.assertNotEqual(first["psk"], second["psk"])
         self.assertNotEqual(first["rev"], second["rev"])
@@ -206,6 +211,7 @@ class ShareServerTest(unittest.TestCase):
         self.assertEqual(400, self.ask("POST", "/admin", {"newMeshKey": "yes"}).status)
 
     def test_the_box_code_guards_a_new_channel_key(self):
+        self.ss.set_mesh(True)
         os.environ["REMOTE_PIN"] = "4711"
         before = self.ask("GET", "/mesh").body["psk"]
         self.assertEqual(403, self.ask("POST", "/admin", {"newMeshKey": True}).status)
@@ -214,10 +220,114 @@ class ShareServerTest(unittest.TestCase):
         self.assertNotEqual(before, self.ask("GET", "/mesh").body["psk"])
 
     def test_a_channel_file_that_cannot_be_read_gives_a_new_channel(self):
+        self.ss.set_mesh(True)
         with open(self.ss.MESH, "w") as f:
             f.write('{"name": "FM-000000", "psk": "c2hvcnQ=", "rev": "x", "made": 1}')
         self.ss.mesh = {}
         self.assertEqual(32, len(base64.b64decode(self.ask("GET", "/mesh").body["psk"])))
+
+    # ---------- the Mesh Radio switch ----------
+
+    def test_mesh_radio_is_off_by_default_and_the_app_is_told(self):
+        info = self.ask("GET", "/info").body
+        self.assertIs(False, info["meshEnabled"])
+        self.assertNotIn("mesh", info, "no channel rev while the switch is off")
+        self.assertTrue(info["messages"])
+        self.assertEqual(404, self.ask("GET", "/mesh").status)
+        self.assertEqual(404, self.ask("GET", "/mesh", headers=OUTSIDE).status)
+        admin = self.ask("GET", "/admin").body
+        self.assertIs(False, admin["meshEnabled"])
+        self.assertNotIn("psk", json.dumps(admin))
+
+    def test_a_server_that_already_has_a_channel_still_starts_with_mesh_radio_off(self):
+        # Settings from before the switch had only "enabled"; the channel on disk is from the time it was always on.
+        self.ss.set_mesh(True)
+        old = self.ask("GET", "/mesh").body
+        with open(self.ss.SETTINGS, "w") as f:
+            json.dump({"enabled": True}, f)
+        self.assertTrue(self.ss.load_settings())
+        self.assertFalse(self.ss.mesh_on)
+        self.assertEqual(404, self.ask("GET", "/mesh").status)
+        self.assertIs(False, self.ask("GET", "/info").body["meshEnabled"])
+        self.ask("POST", "/admin", {"mesh": True})
+        self.assertEqual(old, self.ask("GET", "/mesh").body, "the stored channel is the one that comes back")
+
+    def test_the_switch_turns_the_channel_on_and_the_key_survives_off_and_on(self):
+        r = self.ask("POST", "/admin", {"mesh": True})
+        self.assertEqual((200, True, True), (r.status, r.body["meshEnabled"], r.body["enabled"]))
+        channel = self.ask("GET", "/mesh").body
+        info = self.ask("GET", "/info").body
+        self.assertEqual((True, channel["rev"]), (info["meshEnabled"], info["mesh"]))
+        r = self.ask("POST", "/admin", {"mesh": False})
+        self.assertEqual((200, False, True), (r.status, r.body["meshEnabled"], r.body["enabled"]), "sharing is left as it was")
+        self.assertEqual(404, self.ask("GET", "/mesh").status)
+        info = self.ask("GET", "/info").body
+        self.assertEqual(False, info["meshEnabled"])
+        self.assertNotIn("mesh", info)
+        self.ask("POST", "/admin", {"mesh": True})
+        self.assertEqual(channel, self.ask("GET", "/mesh").body, "the same channel and key")
+        self.assertEqual(channel["rev"], self.ask("GET", "/info").body["mesh"])
+
+    def test_the_switches_are_kept_across_a_restart_and_do_not_undo_each_other(self):
+        self.ss.set_mesh(True)
+        self.ss.set_enabled(False)
+        self.ss.mesh_on = False
+        self.ss.on = True
+        self.ss.load_settings()
+        self.assertEqual((False, True), (self.ss.on, self.ss.mesh_on))
+        self.ss.set_enabled(True)
+        self.ss.load_settings()
+        self.assertEqual((True, True), (self.ss.on, self.ss.mesh_on))
+        self.assertEqual(0o600, os.stat(self.ss.SETTINGS).st_mode & 0o777)
+
+    def test_with_sharing_off_mesh_radio_is_not_there_however_the_switch_stands(self):
+        self.ss.set_mesh(True)
+        self.ss.set_enabled(False)
+        self.assertEqual(404, self.ask("GET", "/mesh").status)
+        self.assertNotIn("meshEnabled", self.ask("GET", "/info").body)
+        self.assertEqual(503, self.ask("GET", "/state").status)
+        self.assertTrue(self.ask("GET", "/admin").body["meshEnabled"], "the Services page still sees the switch")
+
+    def test_the_switch_asks_for_the_box_code_and_not_from_outside_and_takes_only_true_or_false(self):
+        os.environ["REMOTE_PIN"] = "4711"
+        self.assertEqual(403, self.ask("POST", "/admin", {"mesh": True}).status)
+        self.assertFalse(self.ss.mesh_on)
+        self.assertEqual(200, self.ask("POST", "/admin", {"mesh": True, "pin": "4711"}).status)
+        self.assertTrue(self.ss.mesh_on)
+        del os.environ["REMOTE_PIN"]
+        self.assertEqual(403, self.ask("POST", "/admin", {"mesh": False}, OUTSIDE).status)
+        self.assertTrue(self.ss.mesh_on)
+        for bad in ({"mesh": "yes"}, {"mesh": 1}, {"mesh": None}, {}):
+            self.assertEqual(400, self.ask("POST", "/admin", bad).status, bad)
+        self.assertTrue(self.ss.mesh_on)
+
+    def test_a_new_key_needs_mesh_radio_on(self):
+        self.ss.set_mesh(True)
+        before = self.ask("GET", "/mesh").body
+        self.ss.set_mesh(False)
+        r = self.ask("POST", "/admin", {"newMeshKey": True})
+        self.assertEqual(409, r.status)
+        self.ss.set_mesh(True)
+        self.assertEqual(before, self.ask("GET", "/mesh").body, "nothing was replaced")
+
+    def test_everything_else_works_with_mesh_radio_off(self):
+        self.assertFalse(self.ss.mesh_on)
+        self.assertEqual(200, self.ask("GET", "/state").status)
+        self.assertEqual(204, self.ask("POST", "/position", position()).status)
+        self.assertEqual(200, self.ask("PUT", "/markers/" + MARKER, marker()).status)
+        self.assertEqual(200, self.ask("GET", f"/messages?for={UID}").status)
+
+    def test_the_status_report_has_a_mesh_radio_line(self):
+        out = io.StringIO()
+        with mock.patch("sys.argv", ["share-server.py", "status"]), contextlib.redirect_stdout(out):
+            self.ss.main()
+        self.assertIn("Location Sharing:           Enabled", out.getvalue())
+        self.assertIn("Mesh Radio:                 Disabled (Admin > Services)", out.getvalue())
+        self.ss.set_mesh(True)
+        out = io.StringIO()
+        with mock.patch("sys.argv", ["share-server.py", "status"]), contextlib.redirect_stdout(out):
+            self.ss.main()
+        self.assertIn("Mesh Radio:                 Enabled", out.getvalue())
 
     # ---------- messages ----------
 
