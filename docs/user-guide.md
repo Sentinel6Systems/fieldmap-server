@@ -236,8 +236,9 @@ delete button, **Group** (to move it to another group) and **Share with All Devi
 switches between feet and miles or meters and kilometers, **Coordinate Format** sets how the map writes positions on
 screen (**MGRS**, **UTM**, **Decimal Degrees (DD)** or **Degrees Minutes Seconds (DMS)**; this browser keeps the
 choice, and printed sheets always use MGRS), **Color for New Items** sets the color of what you add
-next, and **Show Measurements** puts lengths and areas on the map. **Clear All** deletes every item in
-every group, after a warning; shared ones are removed from all devices too.
+next, and **Show Measurements** puts lengths and areas on the map. **Clear All** deletes every marker,
+arrow, route and shape in every group, after a warning; shared ones are removed from all devices too. It does
+not delete range cards: delete a range card with the **Delete** button (✕) on its row under **Range Cards**.
 
 ### Groups
 
@@ -481,8 +482,9 @@ own app or browser.
 5. **Range cards** shared from the app show on the map: each target as a numbered dot, and the card's observation
    point as a white dot with its sector as two dashed lines. The Markers tab lists them under **Range Cards**, with
    each target's measured range and its distance and bearing from the observation point. The map does not change a
-   range card; edit it in the app. A target's or a card's **Delete** button removes it from all devices, after a
-   confirmation. Range cards are not printed.
+   range card; edit it in the app. A target's or a card's **Delete** button (✕) removes it from all devices, after a
+   confirmation; a card's button removes its targets with it. **Clear All** does not delete range cards: this
+   button is the only way to remove one on the map. Range cards are not printed.
 
 In **Layers**, the **Device Locations** and **Shared Markers** switches show or hide what others share. They are
 grayed out while location sharing is disabled on the server.

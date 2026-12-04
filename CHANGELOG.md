@@ -2,6 +2,9 @@
 
 ## Since v1.0.0
 
+- **Clear All and range cards.** **Clear All** in the map's Markers tab never deleted range cards; the guide, the
+  button's tooltip, the **Range Cards** heading and the "Nothing to clear" message now say so, and name the ✕ on a
+  range card's row as the way to delete one.
 - **Software Update says clearly how it went.** One result area on the page shows an icon (a turning circle, ✓ or ✕),
   a heading in words (**Update Running**, **Update Complete**, **Already Up to Date**, **Update Failed**, **Update Not
   Possible**) and one sentence of what happened and what to do next, for every way it can fail: files changed on the

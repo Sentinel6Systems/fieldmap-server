@@ -1419,7 +1419,7 @@ $("finish-shape").onclick = () => (mode === "route" ? finishRoute() : mode === "
 // Everything in every group; the warning says how many are shared (those go from all devices too).
 $("clear-all").onclick = () => {
   const all = KINDS.flatMap((kind) => listOf(kind));
-  if (!all.length) { fileHint("Nothing to clear: there are no markers, arrows, routes or shapes."); return; }
+  if (!all.length) { fileHint("Nothing to clear: there are no markers, arrows, routes or shapes. Clear All does not delete range cards: use the ✕ on a range card's row."); return; }
   const shared = all.filter((x) => x.shared).length;
   if (!confirm(`Delete all ${all.length} item${all.length === 1 ? "" : "s"} (markers, arrows, routes and shapes) in every group?` +
     (shared ? `\n\n${shared === all.length ? (shared === 1 ? "It is" : "All of them are") : `${shared} of them ${shared === 1 ? "is" : "are"}`} shared: removed from all devices too.` : ""))) return;
@@ -1787,7 +1787,7 @@ const closedCards = new Set();   // the cards whose targets are folded away in t
 function cardsSection(cards) {
   const box = document.createElement("div");
   box.className = "range-cards";
-  box.innerHTML = `<h3>Range Cards</h3><div class="hint">Shared from the app. Edit them in the app.</div>`;
+  box.innerHTML = `<h3>Range Cards</h3><div class="hint">Shared from the app. Edit them in the app. Clear All does not delete them: use the ✕ on a card or a target.</div>`;
   for (const card of cards) {
     const closed = closedCards.has(card.id);
     const sec = document.createElement("div");

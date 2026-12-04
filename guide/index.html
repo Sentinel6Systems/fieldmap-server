@@ -227,8 +227,9 @@
       <b>Units</b> switches between feet and miles or meters and kilometers, <b>Coordinate Format</b> sets how the map
       writes positions on screen (<b>MGRS</b>, <b>UTM</b>, <b>Decimal Degrees (DD)</b> or <b>Degrees Minutes Seconds
       (DMS)</b>; this browser keeps the choice, and printed sheets always use MGRS), and <b>Show Measurements</b> puts
-      lengths and areas on the map. <b>Clear All</b> deletes every item in every group, after a warning; shared ones are removed from all
-      devices too.</p>
+      lengths and areas on the map. <b>Clear All</b> deletes every marker, arrow, route and shape in every group, after a warning; shared ones are removed from all
+      devices too. It does not delete range cards: delete a range card with the <b>Delete</b> button (✕) on its
+      row under <b>Range Cards</b>.</p>
     <h3>Groups</h3>
     <p>Groups keep items together for a task, for example <b>Water Sources</b>, <b>Egress Routes</b> or <b>Danger
       Areas</b>. <b>New Group</b> makes one, and what you add next goes into it. In a group's heading, the switch
@@ -647,8 +648,10 @@
     <p>A range card shared from the app shows on the map: each target as a numbered dot, and the card's observation
       point as a white dot with its sector as two dashed lines. Tap one for its details. The <b>Markers</b> tab lists
       the cards under <b>Range Cards</b>, with each target's measured range and its distance and bearing from the
-      observation point. The map does not change a range card; edit it in the app. <b>Delete</b> on a target or a
-      card removes it from all devices, after a confirmation. Range cards are not printed.</p>
+      observation point. The map does not change a range card; edit it in the app. <b>Delete</b> (✕) on a target or a
+      card removes it from all devices, after a confirmation; on a card it removes the card's targets with it.
+      <b>Clear All</b> does not delete range cards: this button is the only way to remove one on the map. Range
+      cards are not printed.</p>
     <div class="note"><b>Note</b>The server does not store locations. A device that stops sharing leaves the others'
       maps after about 2 minutes. Shared items stay on the server until someone deletes them.</div>
 
