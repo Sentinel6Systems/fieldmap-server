@@ -9,8 +9,9 @@ data/admin/admin.sock, which the web front serves as /mapadmin/ (and on a port a
 ADMIN_PORT is set). It serves admin/ (the page), ui/ (the look every page shares) and:
 
   GET  /api/status     free disk space, what is on the device, the running or last build
-  GET  /api/mapdata    what each installed layer holds, and the boxes of the built regions (open to all, like the map;
-                       the map's Map Data section, and where the map opens the first time)
+  GET  /api/mapdata    what each installed layer holds, the boxes of the built regions ("regions") and of the regional
+                       layers' files ("areas") (open to all, like the map; the map's Map Data section, and where
+                       the map opens the first time)
   POST /api/estimate   space and time a selection needs      {regions, layers, options}
   POST /api/build      start a build                          {regions, layers, options, pause_ok}
   POST /api/cancel     stop the running build
@@ -1011,6 +1012,25 @@ def built_regions():
     return boxes
 
 
+REGIONAL_LAYERS = ("contours", "hillshade", "elevation", "extras", "usdata")   # never built for the world
+
+
+def layer_areas():
+    """[west, south, east, north] of each installed regional layer (the terrain and the extra layers), from the bounds in
+    its own file. For the map to open on when the Map Builder's record names no regions (a file built from the command line
+    or copied in), or when the base map is the world (the World Overview is merged into it). A layer whose file says it
+    covers the world is left out: it says nothing about where this server's maps are."""
+    boxes = []
+    for key in REGIONAL_LAYERS:
+        path = os.path.join(DATA, LAYERS[key][1])
+        if os.path.isdir(path) or not os.path.isfile(path) or placeholder(path):
+            continue
+        b = layerfacts.bounds_of(layerfacts.read_metadata(path) or {})
+        if b and b[0] < b[2] and b[1] < b[3] and b[2] - b[0] < 300 and -90 <= b[1] and b[3] <= 90 and -180 <= b[0] and b[2] <= 180:
+            boxes.append([round(v, 3) for v in b])
+    return boxes
+
+
 def status():
     base = DATA if os.path.isdir(DATA) else ROOT
     usage = shutil.disk_usage(base)
@@ -1153,7 +1173,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         if url.path == "/api/mapdata":
-            return self.send(200, {"layers": map_data(), "regions": built_regions()})     # open, like the map: only what the layers hold
+            return self.send(200, {"layers": map_data(), "regions": built_regions(), "areas": layer_areas()})     # open, like the map: only what the layers hold
         if url.path == "/api/status":
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})

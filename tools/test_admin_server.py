@@ -141,6 +141,23 @@ class AdminServerTest(AdminServerBase):
             self.m.write_json(self.m.STATE, {"basemap": {**record, "regions": "area-a", "mtime": self.m.layer_mtime("basemap")}})
             self.assertEqual([], self.m.built_regions(), "a record that is not one")
 
+    def test_the_map_opens_on_the_regional_layers_when_no_regions_are_recorded(self):
+        self.layer_file("basemap.mbtiles", bounds="-180,-85.05113,180,85.05113")          # the World Overview is merged in
+        self.layer_file("contours.mbtiles", bounds="10.0,20.0,12.5,22.0")
+        self.layer_file("hillshade.mbtiles", bounds="11,21,14,23")
+        self.layer_file("elevation.mbtiles", bounds="-180,-85.05113,180,85.05113")          # says it covers the world: no help
+        self.layer_file("extras.mbtiles", bounds="not,numbers")
+        self.layer_file("usdata.mbtiles", bounds="14,23,11,21")                             # upside down
+        self.layer_file("hillshade-detail.mbtiles", bounds="11.1,21.1,11.2,21.2")           # the 1 m area is not a regional layer
+        self.assertEqual([], self.m.built_regions(), "no record")
+        self.assertEqual([[10.0, 20.0, 12.5, 22.0], [11.0, 21.0, 14.0, 23.0]], self.m.layer_areas())
+
+    def test_an_empty_placeholder_or_missing_file_gives_no_area(self):
+        self.assertEqual([], self.m.layer_areas())
+        with open(os.path.join(self.data, "contours.mbtiles"), "w") as f:
+            f.write("not a database")
+        self.assertEqual([], self.m.layer_areas())
+
     def test_the_very_high_resolution_area_can_be_shown_on_the_map(self):
         self.m.MAP_DATA["at"] = 0
         self.layer_file("hillshade-detail.mbtiles", bounds="9.9,44.9,10.1,45.1", maxzoom="17")
@@ -174,7 +191,7 @@ class AdminServerTest(AdminServerBase):
         status, body = get("/api/mapdata")
         self.assertEqual(200, status)
         self.assertEqual(["basemap"], [e["key"] for e in json.loads(body)["layers"]])
-        self.assertEqual([], json.loads(body)["regions"], "nothing recorded, so no region")
+        self.assertEqual(([], []), (json.loads(body)["regions"], json.loads(body)["areas"]), "nothing recorded, so no region, and a base map alone gives no area")
         self.assertEqual(401, get("/api/status")[0])
         self.assertEqual(401, get("/api/update")[0])
         self.assertEqual(401, get("/api/cleanup")[0])

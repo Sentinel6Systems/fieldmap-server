@@ -2,6 +2,11 @@
 
 ## Since v1.0.0
 
+- **Fix: the map's first visit opened on the world again.** The page asked "is there a place in the address?" a second time,
+  after the map had written its own (`#2/0/0`) into it, and took that for a place somebody asked for. It now decides
+  once, before the map exists. The first visit also has one more step: with no recorded regions (files built from the
+  command line or copied in) it fits the area of the contour, hillshade, elevation and extra-layer files
+  (`GET /mapadmin/api/mapdata`, `areas`), before the base map's bounds and the world.
 - **Comms: the conversation with everybody is the Team Channel.** It was called **Group (Private)**, which reads like a
   message to one person. **Team Channel** is the name the app uses.
 - **Comms: Messages and Push-to-Talk are two cards.** The **Display Name** and **My Location** stay on top for both. **Messages**

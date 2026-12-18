@@ -2,7 +2,8 @@
 // The places are made up. Run: npm test.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chooseStart, regionBox, parseAddress, parseSavedView, loadView, saveView, VIEW_KEY } from "../src/startview.js";
+import { readFileSync } from "node:fs";
+import { chooseStart, fitFirstVisit, regionBox, parseAddress, parseSavedView, loadView, saveView, VIEW_KEY } from "../src/startview.js";
 
 const SAVED = { lng: 31.5, lat: -12.25, zoom: 9.5 };
 const REGIONS = [[10, 20, 12.5, 22], [11, 21, 14, 23]];
@@ -103,4 +104,64 @@ test("a browser that refuses storage breaks nothing", () => {
   const full = new Storage();
   full.setItem = () => { throw new DOMException("quota", "QuotaExceededError"); };
   assert.equal(saveView(full, SAVED), false);
+});
+
+test("without built regions, the area of the regional layers' files comes before the base map", () => {
+  const areas = [[10, 20, 12.5, 22], [11, 21, 14, 23]];
+  assert.deepEqual(chooseStart({ hash: "", regions: [], areas, base: [-76, 38, -74, 40] }), { from: "areas", bounds: [[10, 20], [14, 23]] });
+  assert.deepEqual(chooseStart({ hash: "", regions: undefined, areas, base: WORLD }), { from: "areas", bounds: [[10, 20], [14, 23]] });
+  assert.equal(chooseStart({ hash: "", regions: REGIONS, areas: [[50, 50, 60, 60]] }).from, "regions", "the built regions first");
+  assert.equal(chooseStart({ hash: "", saved: SAVED, areas }).from, "saved");
+  assert.deepEqual(chooseStart({ hash: "", areas: [[-170, -50, 170, 60]], base: [-76, 38, -74, 40] }).from, "basemap", "layers that span the world say nothing");
+  assert.deepEqual(chooseStart({ hash: "", areas: [], base: WORLD }), { from: "world" });
+});
+
+// ---- the first visit as the page runs it ----
+
+const MAPDATA = { layers: [], regions: REGIONS, areas: [[1, 2, 3, 4]] };
+const run = (start, { base = { bounds: WORLD }, built = MAPDATA } = {}) => {
+  const calls = { base: 0, built: 0, fits: [] };
+  const answer = (v, k) => () => { calls[k]++; if (v instanceof Error) throw v; return v; };
+  return fitFirstVisit({ start, loadBase: answer(base, "base"), loadBuilt: answer(built, "built"), fit: (b) => calls.fits.push(b) }).then((data) => ({ data, calls }));
+};
+
+test("a first visit on a server with the World Overview fits the built regions, not the world", async () => {
+  const start = chooseStart({ hash: "", saved: null });            // nothing known yet: the world
+  assert.equal(start.from, "world");
+  const { data, calls } = await run(start);
+  assert.deepEqual(calls.fits, [[[10, 20], [14, 23]]]);
+  assert.deepEqual(data, { bounds: WORLD }, "the base map's file is handed back (the placeholder notice reads it)");
+});
+
+test("the map has written its own place (#2/0/0) into the address by then: that is not a place somebody asked for", () => {
+  // What the page used to do, and why it never fitted: the second look at the address found the map's own.
+  assert.equal(chooseStart({ hash: "#2/0/0", saved: null, regions: REGIONS, base: WORLD }).from, "address");
+  const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  assert.equal([...main.matchAll(/chooseStart\(/g)].length, 1, "the page asks once, before the map exists");
+  assert.match(main, /chooseStart\(\{ hash: location\.hash, saved: loadView\(localStorage\) \}\)/);
+  assert.match(main, /fitFirstVisit\(\{\s*start,/);
+  assert.ok(!/fitFirstVisit[^;]*location\.hash/s.test(main.slice(main.indexOf("fitFirstVisit({"))), "and not again with the address");
+});
+
+test("the first visit falls back by what the server answers", async () => {
+  assert.deepEqual((await run({ from: "world" }, { built: { regions: [], areas: [[1, 2, 3, 4]] } })).calls.fits, [[[1, 2], [3, 4]]]);
+  assert.deepEqual((await run({ from: "world" }, { built: { layers: [] }, base: { bounds: [-76, 38, -74, 40] } })).calls.fits, [[[-76, 38], [-74, 40]]]);
+  assert.deepEqual((await run({ from: "world" }, { built: null })).calls.fits, [], "no Map Builder: the world, as before");
+  assert.deepEqual((await run({ from: "world" }, { built: new Error("404"), base: new Error("down") })).calls.fits, [], "nothing answers: the map stays where it is");
+  assert.deepEqual((await run({ from: "world" }, { built: { regions: "x", areas: 5 } })).calls.fits, []);
+});
+
+test("an address or a saved view is not moved, and the server's list of maps is not even asked for", async () => {
+  for (const start of [{ from: "address", center: [1, 2], zoom: 3 }, { from: "saved", center: [1, 2], zoom: 3 }]) {
+    const { calls } = await run(start);
+    assert.deepEqual([calls.built, calls.fits], [0, []], start.from);
+  }
+});
+
+test("the address the page asks for is the one nginx hands to the Map Builder, which answers it", () => {
+  const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
+  assert.match(read("print/src/main.js"), /fetch\("\/mapadmin\/api\/mapdata"/);
+  assert.match(read("web/nginx.conf"), /location \/mapadmin\/ \{[\s\S]*?proxy_pass http:\/\/unix:\/run\/fieldmap-admin\/admin\.sock:\/;/s);
+  assert.match(read("tools/admin-server.py"), /url\.path == "\/api\/mapdata"/);
+  assert.match(read("tools/admin-server.py"), /"regions": built_regions\(\), "areas": layer_areas\(\)/);
 });

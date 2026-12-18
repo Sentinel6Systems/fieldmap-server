@@ -16,7 +16,7 @@ import { initTerrain, TERRAIN_SOURCES } from "./terrain/panel.js";
 import { initWmmNotice } from "./wmm.js";
 import { startLive, browserUid, conversations, partnerOf, ageText, statusText, cleanText, MAX_NAME, BASE } from "./live.js";
 import { initPtt } from "./ptt.js";
-import { chooseStart, loadView, saveView } from "./startview.js";
+import { chooseStart, fitFirstVisit, loadView, saveView } from "./startview.js";
 import { sharedFC, peopleFC, describe, kindText, cardOf, rangeCards, fmtRange, CARD_COLOR, personImage, PERSON_COLORS, itemFromFeature, featureFromItem, itemKey, ROUTE_TYPES_LIST, ROUTE_OPTIONS, DIFFICULTY, ALTERNATIVES, cleanOptions, SPEEDS, MAX_ROUTE_POINTS, shareableShape, chevronImage, CHEVRON, arrowHead } from "./shared.js";
 import { createRouter, routesFC, routeLegs, routeStats, durationText, ROAD_CLASSES } from "./routing.js";
 
@@ -188,15 +188,13 @@ map.addControl(new maplibregl.ScaleControl({ unit: "imperial" }), "bottom-left")
 (async () => {
   try {
     const source = Object.values(rawStyle.sources || {}).find((s) => s.type === "vector" && s.url);
-    const [data, built] = await Promise.all([
-      source ? fetch(source.url, { cache: "no-store" }).then((r) => r.json()).catch(() => null) : null,
-      start.from === "world" ? fetch("/mapadmin/api/mapdata", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
-    ]);
+    const data = await fitFirstVisit({
+      start,
+      loadBase: () => (source ? fetch(source.url, { cache: "no-store" }).then((r) => r.json()) : null),
+      loadBuilt: () => fetch("/mapadmin/api/mapdata", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+      fit: (bounds) => map.fitBounds(bounds, { padding: 40, duration: 0 }),
+    });
     if (data && data.name === "empty placeholder") $("no-maps").hidden = false;
-    if (start.from === "world") {
-      const first = chooseStart({ hash: location.hash, saved: null, regions: built && built.regions, base: data && data.bounds });
-      if (first.bounds) map.fitBounds(first.bounds, { padding: 40, duration: 0 });
-    }
   } catch { /* the map stays where it is */ }
   watchView();
 })();
