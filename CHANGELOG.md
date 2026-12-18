@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **Comms: Messages and Push-to-Talk are two cards.** The **Display Name** and **My Location** stay on top for both. **Messages**
+  and **Push-to-Talk** each have a card (the card style of the Admin pages) with its own heading and space between them.
+  The Push-to-Talk card starts with the status strip and a **Listen** button of normal size (not a bar across the page),
+  the line that this page listens only sits under the button, and **Recordings** is a part of that card. The card now
+  really is hidden while Push-to-Talk is off on the server (a style had been overriding the hidden state). Nothing else
+  changes: unread counts, and the card hiding while a conversation or the list of people is open.
 - **The map opens where it was left.** At `/map/`, a place in the address (`#zoom/lat/lon`) still wins, so bookmarks and
   shared links work. Without one, the map opens on the view this browser had last (center and zoom, kept in the browser
   under `fieldmap.print.view`; nothing goes to the server). The first time, with no saved view, it fits the regions that

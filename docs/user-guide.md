@@ -536,7 +536,7 @@ Short text messages between the devices and browsers on this server. They need *
 enabled on the server (Admin › Services). Nobody has to share their own location to send messages.
 
 1. Open **Comms** in the header (its older address, `/map/?messages`, still opens it). Enter a **Display Name** the first
-   time: it is your name in all of Comms. **Messages** is the part of Comms under it.
+   time: it is your name in all of Comms. **Messages** is the first card of Comms, under it.
 2. Choose the conversation: **Group (Private)** goes to everybody on this server; or pick one active device for a
    direct message.
 3. Type up to 140 characters in **Message** and press **Send** (or Enter).
@@ -565,8 +565,8 @@ and keeps the recordings.
 
 ### Listen in a browser
 
-While push-to-talk is enabled on the server, **Comms** has a **Push-to-Talk** part under **Messages**. It is not there
-while push-to-talk is disabled. **This page listens only: talking is done from the app.**
+While push-to-talk is enabled on the server, **Comms** has a **Push-to-Talk** card of its own, under the **Messages**
+card. It is not there while push-to-talk is disabled. **This page listens only: talking is done from the app.**
 
 1. Enter a **Display Name** (the same one as for messages) and press **Listen**. The browser plays sound only after you
    press **Listen** (or **Play**), as every browser requires.
@@ -780,7 +780,7 @@ Also keep `.env`, and keep the server's address and any Access Code on paper.
 | The map is empty or gray. | Move to a region the server has. A new server has no maps: build some first. |
 | A tab shows **Unavailable**. | That service is stopped. Restart the server. If it stays, check `systemctl status fieldmap-admin` (Map Builder) or `fieldmap-remote` (Remote Access, Devices). |
 | **Comms** shows **Unavailable**, or the app can't send messages. | Enable **Location Sharing and Messages** (Admin › Services). |
-| **Comms** has no **Push-to-Talk** part, or **Listen** stops by itself. | Enable **Push-to-Talk** (Admin › Services). A message under **Listen** says why it stopped: switched off on the server, or listening moved to another tab of the same browser. |
+| **Comms** has no **Push-to-Talk** card, or **Listen** stops by itself. | Enable **Push-to-Talk** (Admin › Services). A message under **Listen** says why it stopped: switched off on the server, or listening moved to another tab of the same browser. |
 | **Remote Access**, **Services** or **Devices** won't open. | These pages only open from the local network. |
 | **Print** does nothing. | The browser blocked the print window. Use **Download PDF** and print the file. |
 | An atlas stops or the browser closes. | Use a laptop or desktop, a smaller atlas, or **Standard** quality. |

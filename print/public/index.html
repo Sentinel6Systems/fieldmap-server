@@ -207,7 +207,9 @@
       <span id="my-location-text"></span>
       <button id="my-location-stop" class="secondary compact" hidden>Stop Sharing</button>
     </div>
-    <h2 class="comms-part">Messages</h2>
+    <!-- Two cards, one for each part of Comms. The name above them is shared by both. -->
+    <section id="messages-card" class="fm-card comms-card" aria-labelledby="messages-title">
+    <h2 id="messages-title" class="comms-part">Messages</h2>
     <div id="conversations-view">
       <div id="conversations"></div>
       <button id="new-message" class="secondary">New Message</button>
@@ -230,17 +232,18 @@
         <button id="message-send" class="primary">Send</button>
       </div>
     </div>
+    </section>
     <!-- Push-to-Talk: shown only while the server has it on. This page listens; talking is done from the app. -->
-    <div id="ptt" class="ptt" hidden>
-      <h2 class="comms-part">Push-to-Talk</h2>
+    <section id="ptt" class="fm-card comms-card ptt" aria-labelledby="ptt-title" hidden>
+      <h2 id="ptt-title" class="comms-part">Push-to-Talk</h2>
       <div id="ptt-strip" class="ptt-strip" role="status" aria-live="polite"></div>
       <button id="ptt-listen" class="primary" type="button">Listen</button>
-      <div id="ptt-note" class="hint error"></div>
       <div class="hint">This page listens only. Talking is done from the app. While you listen, this browser shows in the app's list of connected people under your Display Name.</div>
+      <div id="ptt-note" class="hint error"></div>
       <h3>Recordings</h3>
       <div id="ptt-clips"></div>
       <div class="hint">The server keeps recent transmissions to everybody or to you. Press Play to hear one.</div>
-    </div>
+    </section>
   </section>
 </main>
 
