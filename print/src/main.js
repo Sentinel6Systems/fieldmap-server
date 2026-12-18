@@ -16,6 +16,7 @@ import { initTerrain, TERRAIN_SOURCES } from "./terrain/panel.js";
 import { initWmmNotice } from "./wmm.js";
 import { startLive, browserUid, conversations, partnerOf, ageText, statusText, cleanText, MAX_NAME, BASE } from "./live.js";
 import { initPtt } from "./ptt.js";
+import { chooseStart, loadView, saveView } from "./startview.js";
 import { sharedFC, peopleFC, describe, kindText, cardOf, rangeCards, fmtRange, CARD_COLOR, personImage, PERSON_COLORS, itemFromFeature, featureFromItem, itemKey, ROUTE_TYPES_LIST, ROUTE_OPTIONS, DIFFICULTY, ALTERNATIVES, cleanOptions, SPEEDS, MAX_ROUTE_POINTS, shareableShape, chevronImage, CHEVRON, arrowHead } from "./shared.js";
 import { createRouter, routesFC, routeLegs, routeStats, durationText, ROAD_CLASSES } from "./routing.js";
 
@@ -162,12 +163,14 @@ $("shape-measure").checked = state.shapeMeasure !== false;
 function saveSettings() { localStorage.setItem(LS.settings, JSON.stringify(state)); }
 
 /* ---------- map ---------- */
-const start = location.hash.match(/^#(\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)/);
+// Where the map opens (startview.js): a place in the address, else the view this browser had last, else (below) the
+// regions that were built.
+const start = chooseStart({ hash: location.hash, saved: loadView(localStorage) });
 const map = new maplibregl.Map({
   container: "map",
   style: drawnStyle(),
-  center: start ? [+start[3], +start[2]] : undefined,
-  zoom: start ? +start[1] : undefined,
+  center: start.center,
+  zoom: start.zoom,
   hash: true,
   attributionControl: false,
   maxZoom: 19,
@@ -179,17 +182,33 @@ map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-le
 if (window.isSecureContext) map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), "top-left");
 map.addControl(new maplibregl.ScaleControl({ unit: "imperial" }), "bottom-left");
 
-// Without a place in the address, start on the area the base map covers. A new install has
-// empty placeholder files (scripts/data-placeholders.sh): say that no maps are installed.
+// With nothing to start from, open on the regions the Map Builder built (the boxes in /mapadmin/api/mapdata), else on
+// the area the base map covers, else on the world as it is. A new install has empty placeholder files
+// (scripts/data-placeholders.sh): say that no maps are installed.
 (async () => {
   try {
     const source = Object.values(rawStyle.sources || {}).find((s) => s.type === "vector" && s.url);
-    const data = source ? await (await fetch(source.url, { cache: "no-store" })).json() : null;
+    const [data, built] = await Promise.all([
+      source ? fetch(source.url, { cache: "no-store" }).then((r) => r.json()).catch(() => null) : null,
+      start.from === "world" ? fetch("/mapadmin/api/mapdata", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
+    ]);
     if (data && data.name === "empty placeholder") $("no-maps").hidden = false;
-    const b = data && data.bounds;
-    if (!start && b && b[2] - b[0] < 300) map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40, duration: 0 });
+    if (start.from === "world") {
+      const first = chooseStart({ hash: location.hash, saved: null, regions: built && built.regions, base: data && data.bounds });
+      if (first.bounds) map.fitBounds(first.bounds, { padding: 40, duration: 0 });
+    }
   } catch { /* the map stays where it is */ }
+  watchView();
 })();
+
+// The view is kept for the next visit once the start is settled (so the world seen for a moment before the fit is not
+// kept): after the map has stopped moving for half a second, and when the page is left.
+function watchView() {
+  let timer = null;
+  const keep = () => { clearTimeout(timer); timer = null; const c = map.getCenter(); saveView(localStorage, { lng: c.lng, lat: c.lat, zoom: map.getZoom() }); };
+  map.on("moveend", () => { clearTimeout(timer); timer = setTimeout(keep, 500); });
+  addEventListener("pagehide", () => { if (timer) keep(); });
+}
 
 /* ---------- Add: what can be put on the map ---------- */
 const ICONS = {

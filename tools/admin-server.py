@@ -9,7 +9,8 @@ data/admin/admin.sock, which the web front serves as /mapadmin/ (and on a port a
 ADMIN_PORT is set). It serves admin/ (the page), ui/ (the look every page shares) and:
 
   GET  /api/status     free disk space, what is on the device, the running or last build
-  GET  /api/mapdata    what each installed layer holds (open to all, like the map; the map's Map Data section)
+  GET  /api/mapdata    what each installed layer holds, and the boxes of the built regions (open to all, like the map;
+                       the map's Map Data section, and where the map opens the first time)
   POST /api/estimate   space and time a selection needs      {regions, layers, options}
   POST /api/build      start a build                          {regions, layers, options, pause_ok}
   POST /api/cancel     stop the running build
@@ -996,6 +997,20 @@ def map_data():
     return out
 
 
+def built_regions():
+    """[west, south, east, north] of each region the installed base map was built from, for the map to open on (a box
+    with its east smaller than its west crosses the 180th meridian). Only while the Map Builder's record is still about
+    the installed file: a base map copied in, or built from the command line, has no known regions, and the map then
+    opens on the base map's own bounds."""
+    ids = layers_status().get("basemap", {}).get("regions")
+    boxes = []
+    for i in ids if isinstance(ids, list) else []:
+        box = REGIONS.get(i, {}).get("bbox")
+        if isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box):
+            boxes.append([round(v, 3) for v in box])
+    return boxes
+
+
 def status():
     base = DATA if os.path.isdir(DATA) else ROOT
     usage = shutil.disk_usage(base)
@@ -1138,7 +1153,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         if url.path == "/api/mapdata":
-            return self.send(200, {"layers": map_data()})        # open, like the map: only what the layers hold
+            return self.send(200, {"layers": map_data(), "regions": built_regions()})     # open, like the map: only what the layers hold
         if url.path == "/api/status":
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})

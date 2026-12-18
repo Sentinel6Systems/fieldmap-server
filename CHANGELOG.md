@@ -2,6 +2,13 @@
 
 ## Since v1.0.0
 
+- **The map opens where it was left.** At `/map/`, a place in the address (`#zoom/lat/lon`) still wins, so bookmarks and
+  shared links work. Without one, the map opens on the view this browser had last (center and zoom, kept in the browser
+  under `fieldmap.print.view`; nothing goes to the server). The first time, with no saved view, it fits the regions that
+  were built, not the World Overview that made **Map** always show the whole world: the Map Builder's record of the
+  installed base map names them, and `GET /mapadmin/api/mapdata` now also carries their boxes (`regions`). With no known
+  regions (an empty server, a base map copied in) it opens on the base map's bounds as before. A saved view outside every
+  installed region is kept: it was the person's choice.
 - **The app download no longer uses GitHub's API.** `./scripts/app.sh fetch` and the daily check failed with "GitHub answered
   403" on a home network whose public address had used up the 60 unauthenticated API requests an hour (all devices behind
   it share them). They now read the newest release from the redirect of `github.com/<APP_REPO>/releases/latest` and

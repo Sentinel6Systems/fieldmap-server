@@ -126,6 +126,21 @@ class AdminServerTest(AdminServerBase):
         h = entries["hillshade"]
         self.assertEqual(([], None, None, None), (h["facts"], h["source"], h["area"], h["built"]))
 
+    def test_the_map_opens_on_the_regions_that_were_built(self):
+        regions = {"area-a": {"bbox": [10.0, 20.0, 12.5, 22.0]}, "area-b": {"bbox": [170.0, -10.0, -175.0, -5.0]}, "area-c": {"bbox": [0, 0, 1, 1]}}
+        with mock.patch.object(self.m, "REGIONS", regions):
+            self.assertEqual([], self.m.built_regions(), "nothing installed")
+            path = self.layer_file("basemap.mbtiles", bounds="-180,-85.05113,180,85.05113")
+            self.assertEqual([], self.m.built_regions(), "a base map nobody recorded (copied in): no regions known")
+            record = {"regions": ["area-a", "area-b", "gone", 7], "names": ["A", "B"], "built": int(time.time()), "mtime": self.m.layer_mtime("basemap")}
+            self.m.write_json(self.m.STATE, {"basemap": record})
+            self.assertEqual([[10.0, 20.0, 12.5, 22.0], [170.0, -10.0, -175.0, -5.0]], self.m.built_regions(),
+                             "the boxes of the regions of the record; an unknown one is left out, a box across the 180th meridian is kept as it is")
+            os.utime(path, (record["built"] + 7200, record["built"] + 7200))
+            self.assertEqual([], self.m.built_regions(), "the record is about an older file: the file was copied over it")
+            self.m.write_json(self.m.STATE, {"basemap": {**record, "regions": "area-a", "mtime": self.m.layer_mtime("basemap")}})
+            self.assertEqual([], self.m.built_regions(), "a record that is not one")
+
     def test_the_very_high_resolution_area_can_be_shown_on_the_map(self):
         self.m.MAP_DATA["at"] = 0
         self.layer_file("hillshade-detail.mbtiles", bounds="9.9,44.9,10.1,45.1", maxzoom="17")
@@ -159,6 +174,7 @@ class AdminServerTest(AdminServerBase):
         status, body = get("/api/mapdata")
         self.assertEqual(200, status)
         self.assertEqual(["basemap"], [e["key"] for e in json.loads(body)["layers"]])
+        self.assertEqual([], json.loads(body)["regions"], "nothing recorded, so no region")
         self.assertEqual(401, get("/api/status")[0])
         self.assertEqual(401, get("/api/update")[0])
         self.assertEqual(401, get("/api/cleanup")[0])

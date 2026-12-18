@@ -140,7 +140,8 @@ See [Build scripts](reference.md#build-scripts) for region files and the single-
 
 Open **Map**. Drag to move the map, scroll or pinch to zoom, and right-drag or turn two fingers to rotate or tilt
 it. The compass button puts north back at the top. The address in the browser keeps the place and the zoom, so you
-can bookmark it.
+can bookmark it. A link with a place in it always opens there. Without one, the map opens where this browser last
+left it, and the first time on the regions that were built.
 
 The panel beside the map has these tabs:
 
