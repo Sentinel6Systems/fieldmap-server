@@ -4,12 +4,13 @@
 //   1. a place in the address (#zoom/lat/lon): bookmarks and shared links keep working;
 //   2. the last view of this browser (center and zoom, kept in localStorage; nothing goes to the server),
 //      even when it is far outside every installed region: that was the person's own choice;
-//   3. the regions the Map Builder built (their bounding boxes), when there are any;
-//   4. the area the regional layers' files cover (contours, hillshade, ...), when the Map Builder has no record
+//   3. the First Visit View the owner set (Map Builder > First Visit View: a center and a zoom);
+//   4. the regions the Map Builder built (their bounding boxes), when there are any;
+//   5. the area the regional layers' files cover (contours, hillshade, ...), when the Map Builder has no record
 //      of regions (a build from the command line, or files copied in);
-//   5. the area the base map covers, when it is narrower than WORLD_SPAN (a server with the World Overview
+//   6. the area the base map covers, when it is narrower than WORLD_SPAN (a server with the World Overview
 //      only has the whole world here);
-//   6. the world, which is where the map starts when nothing else is known.
+//   7. the world, which is where the map starts when nothing else is known.
 
 export const VIEW_KEY = "fieldmap.print.view";
 export const WORLD_SPAN = 300;      // degrees of longitude: wider than this is "the world", not a place
@@ -78,13 +79,15 @@ export function regionBox(boxes) {
  * Where the map opens. Inputs: hash (location.hash), saved (a view from loadView, or null), regions (bounding
  * boxes of the regions built, or null when not known), areas (boxes of the regional layers' files), base (the base map's
  * bounds, or null).
- * Returns {from: "address" | "saved" | "regions" | "basemap" | "world", ...}: with a center and a zoom for the first
- * two, with bounds [[west, south], [east, north]] to fit for the next two, nothing more for "world".
+ * Returns {from: "address" | "saved" | "first-visit" | "regions" | "areas" | "basemap" | "world", ...}: with a center and a
+ * zoom for the first three, with bounds [[west, south], [east, north]] to fit for the next three, nothing more for "world".
  */
-export function chooseStart({ hash, saved, regions, areas, base } = {}) {
+export function chooseStart({ hash, saved, first, regions, areas, base } = {}) {
   const place = parseAddress(hash);
   if (place) return { from: "address", center: [place.lng, place.lat], zoom: place.zoom };
   if (saved && finite(saved.lng) && finite(saved.lat) && finite(saved.zoom)) return { from: "saved", center: [saved.lng, saved.lat], zoom: saved.zoom };
+  const set = first && finite(first.lng) && finite(first.lat) && finite(first.zoom) && Math.abs(first.lat) <= 90 && Math.abs(first.lng) <= 180 && first.zoom >= 0 && first.zoom <= 24;
+  if (set) return { from: "first-visit", center: [first.lng, first.lat], zoom: first.zoom };
   const box = regionBox(regions);
   if (box) return { from: "regions", bounds: [[box[0], box[1]], [box[2], box[3]]] };
   const area = regionBox(areas);
@@ -97,21 +100,21 @@ export function chooseStart({ hash, saved, regions, areas, base } = {}) {
 
 /**
  * The first visit: with nothing to start from (start.from is "world"), asks for what is known about the maps and
- * fits the map to the choice. loadBase() gives the base map's TileJSON, loadBuilt() the answer of /mapadmin/api/mapdata
- * (either may fail: the map then stays as it is); fit(bounds) moves the map. Returns the base map's TileJSON.
+ * moves the map to the choice. loadBase() gives the base map's TileJSON, loadBuilt() the answer of /mapadmin/api/mapdata
+ * (either may fail: the map then stays as it is); place(choice) moves the map (choice.center and zoom, or choice.bounds). Returns the base map's TileJSON.
  *
  * The address is deliberately not read again here: the map has written its own place into it by now (#2/0/0), which
  * would look like a place somebody asked for.
  */
-export async function fitFirstVisit({ start, loadBase, loadBuilt, fit }) {
+export async function fitFirstVisit({ start, loadBase, loadBuilt, place }) {
   const first = start.from === "world";
   const [base, built] = await Promise.all([
     Promise.resolve().then(loadBase).catch(() => null),
     first ? Promise.resolve().then(loadBuilt).catch(() => null) : null,
   ]);
   if (first) {
-    const choice = chooseStart({ hash: "", saved: null, regions: built && built.regions, areas: built && built.areas, base: base && base.bounds });
-    if (choice.bounds) fit(choice.bounds);
+    const choice = chooseStart({ hash: "", saved: null, first: built && built.first, regions: built && built.regions, areas: built && built.areas, base: base && base.bounds });
+    if (choice.bounds || choice.center) place(choice);
   }
   return base;
 }

@@ -2,6 +2,12 @@
 
 ## Since v1.0.0
 
+- **First Visit View: the owner sets where a first-time visitor of the map lands.** A card on the Map Builder page (behind the
+  Access Code): paste the map's address (`.../map/#zoom/lat/lon`, or just `zoom/lat/lon`), **Save**, and the card shows the
+  view in words with **Open Map Here**; **Use Built Regions** goes back to the automatic choice. The map opens on a place in the
+  address, then this browser's last view, then this setting, then the built regions, the area of the terrain files, the base map's
+  bounds, the world. Kept in `data/admin/first-visit.json` (the data folder, so updates and reinstalls keep it) and carried
+  in `GET /mapadmin/api/mapdata` as `first`. `GET`/`POST /mapadmin/api/first-visit` read and change it (Access Code).
 - **Fix: the map's first visit opened on the world again.** The page asked "is there a place in the address?" a second time,
   after the map had written its own (`#2/0/0`) into it, and took that for a place somebody asked for. It now decides
   once, before the map exists. The first visit also has one more step: with no recorded regions (files built from the

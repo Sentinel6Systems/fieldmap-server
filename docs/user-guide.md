@@ -143,6 +143,13 @@ it. The compass button puts north back at the top. The address in the browser ke
 can bookmark it. A link with a place in it always opens there. Without one, the map opens where this browser last
 left it, and the first time on the regions that were built.
 
+**First Visit View:** the owner of the server can choose where someone who has not used the map in this browser yet is
+dropped. Open the map, move it to the area, and copy the address from the browser's address bar (it ends with
+`#zoom/latitude/longitude`). Then open **Admin** › **Map Builder**, paste it into **Map Address** under **First Visit
+View** (the part `zoom/latitude/longitude` alone works too) and press **Save**. The card shows the saved view in words
+and has **Open Map Here** to try it. **Use Built Regions** goes back to the automatic choice. It changes nothing for a
+browser that already has a last view, or for a link with a place in it.
+
 The panel beside the map has these tabs:
 
 - **Layers**: **Map Style** (for example a light map for the day or a dark one for the night), the **Shared**

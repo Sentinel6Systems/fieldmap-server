@@ -195,6 +195,72 @@ class AdminServerTest(AdminServerBase):
         self.assertEqual(401, get("/api/status")[0])
         self.assertEqual(401, get("/api/update")[0])
         self.assertEqual(401, get("/api/cleanup")[0])
+        self.assertEqual(401, get("/api/first-visit")[0], "the setting is the owner's to read and change")
+        self.assertIsNone(json.loads(body)["first"])
+
+    def test_the_first_visit_view_is_saved_read_and_cleared_over_http(self):
+        import http.client
+        self.m.MAP_DATA["at"] = 0
+        os.environ["ADMIN_PIN"] = "1234"
+        server = self.m.ThreadingHTTPServer(("127.0.0.1", 0), self.m.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def call(method, path, body=None, cookie=None):
+            c = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            headers = {"Content-Type": "application/json"}
+            if cookie:
+                headers["Cookie"] = cookie
+            c.request(method, path, json.dumps(body) if body is not None else None, headers)
+            r = c.getresponse()
+            data = r.read()
+            cookie_out = r.getheader("Set-Cookie")
+            c.close()
+            return r.status, json.loads(data or b"{}"), cookie_out
+        self.assertEqual(401, call("POST", "/api/first-visit", {"address": "10/20/30"})[0], "not without the Access Code")
+        self.assertIsNone(self.m.first_visit())
+        status, _, cookie = call("POST", "/api/login", {"pin": "1234"})
+        cookie = cookie.split(";")[0]
+        status, body, _ = call("POST", "/api/first-visit", {"address": "http://box.example/map/#10.5/45.25/-100.75"}, cookie)
+        self.assertEqual((200, {"view": {"zoom": 10.5, "lat": 45.25, "lng": -100.75}}), (status, body))
+        self.assertEqual({"view": {"zoom": 10.5, "lat": 45.25, "lng": -100.75}}, call("GET", "/api/first-visit", cookie=cookie)[1])
+        self.assertEqual({"zoom": 10.5, "lat": 45.25, "lng": -100.75}, call("GET", "/api/mapdata")[1]["first"], "open to the map, which needs no sign-in")
+        self.assertTrue(os.path.isfile(os.path.join(self.data, "admin", "first-visit.json")), "kept in the data folder")
+        status, body, _ = call("POST", "/api/first-visit", {"address": "nonsense"}, cookie)
+        self.assertEqual(400, status)
+        self.assertIn("not an address of the map", body["error"])
+        self.assertEqual(10.5, self.m.first_visit()["zoom"], "a refused value changes nothing")
+        self.assertEqual((200, {"view": None}), call("POST", "/api/first-visit", {"clear": True}, cookie)[:2])
+        self.assertIsNone(call("GET", "/api/mapdata")[1]["first"])
+        self.assertEqual(200, call("POST", "/api/first-visit", {"clear": True}, cookie)[0], "clearing nothing is fine")
+
+    def test_what_the_owner_pastes_is_read_the_ways_the_map_writes_it(self):
+        want = {"zoom": 12.0, "lat": 45.5, "lng": -100.25}
+        for text in ("12/45.5/-100.25", "#12/45.5/-100.25", " 12/45.5/-100.25\n", "http://box.example/map/#12/45.5/-100.25",
+                     "https://box.example/map/?print#12/45.5/-100.25/0/0", "http://192.0.2.7/map/#12/45.5/-100.25/35.5/20"):
+            self.assertEqual(want, self.m.parse_view(text), text)
+        self.assertEqual({"zoom": 9.46, "lat": 45.12346, "lng": 1.00001}, self.m.parse_view("9.456/45.123456/1.000012"))
+
+    def test_a_value_that_is_not_a_place_is_refused_in_plain_words(self):
+        for text in ("", None, "map", "12/45", "12/45/abc", "http://box.example/map/", "http://box.example/map/#", "12/45.5/-100.25/x",
+                     "20/45/10", "-1/45/10", "12/90/10", "12/-85.5/10", "12/45/181", "12/45/-200", "99/0/0", "12/45/10; rm -rf /"):
+            with self.assertRaises(self.m.BadRequest, msg=repr(text)):
+                self.m.parse_view(text)
+        with self.assertRaisesRegex(self.m.BadRequest, "zoom must be between 0 and 19"):
+            self.m.parse_view("25/0/0")
+        with self.assertRaisesRegex(self.m.BadRequest, "latitude"):
+            self.m.parse_view("5/89/0")
+        with self.assertRaisesRegex(self.m.BadRequest, "longitude"):
+            self.m.parse_view("5/0/190")
+
+    def test_a_saved_setting_that_is_not_one_means_the_automatic_choice(self):
+        for text in ("not json", "[]", "null", '{"zoom": 5}', '{"zoom": 99, "lat": 1, "lng": 1}', '{"zoom": "a", "lat": 1, "lng": 1}'):
+            with open(self.m.FIRST_VISIT, "w") as f:
+                f.write(text)
+            self.assertIsNone(self.m.first_visit(), text)
+        self.m.set_first_visit({"address": "7/1.5/2.5"})
+        self.assertEqual({"zoom": 7.0, "lat": 1.5, "lng": 2.5}, self.m.first_visit())
 
     def test_installed_names_of_an_older_record(self):
         path = os.path.join(self.data, "basemap.mbtiles")

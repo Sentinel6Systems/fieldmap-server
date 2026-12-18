@@ -9,6 +9,7 @@ data/admin/admin.sock, which the web front serves as /mapadmin/ (and on a port a
 ADMIN_PORT is set). It serves admin/ (the page), ui/ (the look every page shares) and:
 
   GET  /api/status     free disk space, what is on the device, the running or last build
+  GET/POST /api/first-visit   where a first-time visitor of the map is dropped    {address} | {clear: true}
   GET  /api/mapdata    what each installed layer holds, the boxes of the built regions ("regions") and of the regional
                        layers' files ("areas") (open to all, like the map; the map's Map Data section, and where
                        the map opens the first time)
@@ -1012,6 +1013,56 @@ def built_regions():
     return boxes
 
 
+FIRST_VISIT = os.path.join(ADMIN, "first-visit.json")     # in the data folder: updates and reinstalls keep it
+VIEW_ADDRESS = re.compile(r"(?:^|#)\s*(\d{1,2}(?:\.\d+)?)/(-?\d{1,3}(?:\.\d+)?)/(-?\d{1,3}(?:\.\d+)?)(?:/[-\d.]+){0,2}\s*$")
+
+
+def parse_view(text):
+    """{"zoom", "lat", "lng"} from what the owner pasted: the map's address (.../map/#zoom/lat/lon, which may go on
+    with the rotation and tilt) or only its "zoom/lat/lon" part. BadRequest, in plain words, for anything else."""
+    text = str(text or "").strip()
+    found = VIEW_ADDRESS.search(text)
+    if not found:
+        raise BadRequest("That is not an address of the map. Move the map to the area, copy the address from the browser's "
+                         "address bar (it ends with #zoom/latitude/longitude) and paste it here.")
+    zoom, lat, lng = (float(v) for v in found.groups())
+    if not 0 <= zoom <= 19:
+        raise BadRequest("The zoom must be between 0 and 19.")
+    if not -85.06 <= lat <= 85.06:
+        raise BadRequest("The latitude must be between -85 and 85.")
+    if not -180 <= lng <= 180:
+        raise BadRequest("The longitude must be between -180 and 180.")
+    return {"zoom": round(zoom, 2), "lat": round(lat, 5), "lng": round(lng, 5)}
+
+
+def first_visit():
+    """Where a first-time visitor of the map is dropped, as the owner set it (Map Builder > First Visit View); None for
+    the automatic choice. A file that is not one is no setting."""
+    v = read_json(FIRST_VISIT, None)
+    try:
+        return parse_view("%s/%s/%s" % (v["zoom"], v["lat"], v["lng"]))
+    except (BadRequest, KeyError, TypeError):
+        return None
+
+
+def set_first_visit(body):
+    """Saves the pasted address, or with {"clear": true} goes back to the automatic choice. Returns what is set now."""
+    if body.get("clear"):
+        try:
+            os.remove(FIRST_VISIT)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            raise BadRequest("The server could not clear the setting. Check the owner of the data folder.")
+        return None
+    view = parse_view(body.get("address"))
+    try:
+        write_json(FIRST_VISIT, view)
+    except OSError:
+        raise BadRequest("The server could not save the setting. Check the owner of the data folder.")
+    return view
+
+
 REGIONAL_LAYERS = ("contours", "hillshade", "elevation", "extras", "usdata")   # never built for the world
 
 
@@ -1173,11 +1224,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         if url.path == "/api/mapdata":
-            return self.send(200, {"layers": map_data(), "regions": built_regions(), "areas": layer_areas()})     # open, like the map: only what the layers hold
+            return self.send(200, {"layers": map_data(), "regions": built_regions(), "areas": layer_areas(),
+                                  "first": first_visit()})     # open, like the map: only what the layers hold
         if url.path == "/api/status":
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})
             return self.send(200, status())
+        if url.path == "/api/first-visit":
+            if not self.signed_in():
+                return self.send(401, {"error": "pin"})
+            return self.send(200, {"view": first_visit()})
         if url.path == "/api/cleanup":
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})
@@ -1230,6 +1286,8 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/cancel":
                 cancel_build()
                 return self.send(200, {"ok": True})
+            if url.path == "/api/first-visit":
+                return self.send(200, {"view": set_first_visit(body)})
             if url.path == "/api/cleanup":
                 with LOCK:
                     start_cleanup()

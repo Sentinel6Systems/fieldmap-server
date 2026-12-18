@@ -182,7 +182,8 @@ map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-le
 if (window.isSecureContext) map.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), "top-left");
 map.addControl(new maplibregl.ScaleControl({ unit: "imperial" }), "bottom-left");
 
-// With nothing to start from, open on the regions the Map Builder built (the boxes in /mapadmin/api/mapdata), else on
+// With nothing to start from, open on the place the owner set (First Visit View), else on the regions the Map Builder built
+// (all in /mapadmin/api/mapdata), else on the area of the terrain files, else on
 // the area the base map covers, else on the world as it is. A new install has empty placeholder files
 // (scripts/data-placeholders.sh): say that no maps are installed.
 (async () => {
@@ -192,7 +193,7 @@ map.addControl(new maplibregl.ScaleControl({ unit: "imperial" }), "bottom-left")
       start,
       loadBase: () => (source ? fetch(source.url, { cache: "no-store" }).then((r) => r.json()) : null),
       loadBuilt: () => fetch("/mapadmin/api/mapdata", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
-      fit: (bounds) => map.fitBounds(bounds, { padding: 40, duration: 0 }),
+      place: (c) => (c.bounds ? map.fitBounds(c.bounds, { padding: 40, duration: 0 }) : map.jumpTo({ center: c.center, zoom: c.zoom })),
     });
     if (data && data.name === "empty placeholder") $("no-maps").hidden = false;
   } catch { /* the map stays where it is */ }

@@ -120,9 +120,9 @@ test("without built regions, the area of the regional layers' files comes before
 
 const MAPDATA = { layers: [], regions: REGIONS, areas: [[1, 2, 3, 4]] };
 const run = (start, { base = { bounds: WORLD }, built = MAPDATA } = {}) => {
-  const calls = { base: 0, built: 0, fits: [] };
+  const calls = { base: 0, built: 0, fits: [], places: [] };
   const answer = (v, k) => () => { calls[k]++; if (v instanceof Error) throw v; return v; };
-  return fitFirstVisit({ start, loadBase: answer(base, "base"), loadBuilt: answer(built, "built"), fit: (b) => calls.fits.push(b) }).then((data) => ({ data, calls }));
+  return fitFirstVisit({ start, loadBase: answer(base, "base"), loadBuilt: answer(built, "built"), place: (c) => { calls.places.push(c); if (c.bounds) calls.fits.push(c.bounds); } }).then((data) => ({ data, calls }));
 };
 
 test("a first visit on a server with the World Overview fits the built regions, not the world", async () => {
@@ -140,6 +140,7 @@ test("the map has written its own place (#2/0/0) into the address by then: that 
   assert.equal([...main.matchAll(/chooseStart\(/g)].length, 1, "the page asks once, before the map exists");
   assert.match(main, /chooseStart\(\{ hash: location\.hash, saved: loadView\(localStorage\) \}\)/);
   assert.match(main, /fitFirstVisit\(\{\s*start,/);
+  assert.match(main, /map\.jumpTo\(\{ center: c\.center, zoom: c\.zoom \}\)/);
   assert.ok(!/fitFirstVisit[^;]*location\.hash/s.test(main.slice(main.indexOf("fitFirstVisit({"))), "and not again with the address");
 });
 
@@ -163,5 +164,28 @@ test("the address the page asks for is the one nginx hands to the Map Builder, w
   assert.match(read("print/src/main.js"), /fetch\("\/mapadmin\/api\/mapdata"/);
   assert.match(read("web/nginx.conf"), /location \/mapadmin\/ \{[\s\S]*?proxy_pass http:\/\/unix:\/run\/fieldmap-admin\/admin\.sock:\/;/s);
   assert.match(read("tools/admin-server.py"), /url\.path == "\/api\/mapdata"/);
-  assert.match(read("tools/admin-server.py"), /"regions": built_regions\(\), "areas": layer_areas\(\)/);
+  assert.match(read("tools/admin-server.py"), /"regions": built_regions\(\), "areas": layer_areas\(\),\s*"first": first_visit\(\)/);
+});
+
+test("the owner's First Visit View comes after the address and this browser's view, and before everything the server built", () => {
+  const first = { lng: -100.75, lat: 45.25, zoom: 10.5 };
+  const everything = { regions: REGIONS, areas: [[1, 2, 3, 4]], base: [-76, 38, -74, 40] };
+  assert.deepEqual(chooseStart({ hash: "", saved: null, first, ...everything }), { from: "first-visit", center: [-100.75, 45.25], zoom: 10.5 });
+  assert.equal(chooseStart({ hash: "#5/1/2", saved: SAVED, first, ...everything }).from, "address");
+  assert.equal(chooseStart({ hash: "", saved: SAVED, first, ...everything }).from, "saved");
+  for (const bad of [null, undefined, {}, { lng: 1, lat: 2 }, { lng: "1", lat: 2, zoom: 3 }, { lng: 1, lat: 95, zoom: 3 }, { lng: 181, lat: 2, zoom: 3 }, { lng: 1, lat: 2, zoom: 30 }, "x"]) {
+    assert.equal(chooseStart({ hash: "", saved: null, first: bad, ...everything }).from, "regions", JSON.stringify(bad));
+  }
+  const order = ["address", "saved", "first-visit", "regions", "areas", "basemap", "world"];
+  const picks = [
+    [{ hash: "#5/1/2", saved: SAVED, first, ...everything }, 0], [{ hash: "", saved: SAVED, first, ...everything }, 1],
+    [{ hash: "", first, ...everything }, 2], [{ hash: "", ...everything }, 3], [{ hash: "", areas: everything.areas, base: everything.base }, 4],
+    [{ hash: "", base: everything.base }, 5], [{ hash: "" }, 6]];
+  assert.deepEqual(picks.map(([input]) => chooseStart(input).from), picks.map(([, i]) => order[i]));
+});
+
+test("a first visit with a First Visit View set jumps there, whatever else is known", async () => {
+  const { calls } = await run({ from: "world" }, { built: { ...MAPDATA, first: { lng: -100.75, lat: 45.25, zoom: 10.5 } } });
+  assert.deepEqual(calls.places, [{ from: "first-visit", center: [-100.75, 45.25], zoom: 10.5 }]);
+  assert.deepEqual(calls.fits, []);
 });

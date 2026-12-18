@@ -821,6 +821,33 @@ $("cleanup-run").onclick = async () => {
   loadCleanup();
 };
 
+// First Visit View: where someone who has not used the map in this browser yet is dropped (GET/POST api/first-visit).
+function drawFirstVisit(view) {
+  $("first-visit-now").textContent = view
+    ? `Now: zoom ${view.zoom}, latitude ${view.lat}, longitude ${view.lng}.`
+    : "Now: the map opens on the regions that were built.";
+  $("first-visit-open").hidden = $("first-visit-clear").hidden = !view;
+  if (view) $("first-visit-open").href = `../map/#${view.zoom}/${view.lat}/${view.lng}`;
+}
+async function loadFirstVisit() {
+  try { drawFirstVisit((await api("api/first-visit")).view); } catch { /* signed out, or no answer */ }
+}
+async function changeFirstVisit(body, done) {
+  $("first-visit-error").textContent = "";
+  try {
+    drawFirstVisit((await api("api/first-visit", body)).view);
+    $("first-visit-address").value = "";
+    $("first-visit-error").textContent = done;
+    $("first-visit-error").classList.remove("error");
+  } catch (err) {
+    $("first-visit-error").textContent = err.message;
+    $("first-visit-error").classList.add("error");
+  }
+}
+$("first-visit-save").onclick = () => changeFirstVisit({ address: $("first-visit-address").value }, "Saved.");
+$("first-visit-address").onkeydown = (e) => { if (e.key === "Enter") $("first-visit-save").click(); };
+$("first-visit-clear").onclick = () => changeFirstVisit({ clear: true }, "The map opens on the regions that were built.");
+
 let wasRunning = false;
 async function poll() {
   try { status = await api("api/status"); } catch { return; }
@@ -867,6 +894,7 @@ async function start() {
   wasRunning = !!(status.job && status.job.state === "running");
   refresh();
   loadCleanup();
+  loadFirstVisit();
 }
 
 start();

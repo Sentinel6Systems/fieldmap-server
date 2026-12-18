@@ -198,6 +198,21 @@
   <p class="quiet" id="repeat-what" hidden></p>
 </section>
 
+<section class="card" id="first-visit">
+  <h2>First Visit View</h2>
+  <p>Where the map opens for someone who has not used it in this browser yet. After that, each browser opens the map where it was left. A link with a place in it always opens there. Without a setting here, the map opens on the regions that were built.</p>
+  <p id="first-visit-now" class="quiet"></p>
+  <label for="first-visit-address">Map Address</label>
+  <input id="first-visit-address" type="text" autocomplete="off" spellcheck="false" placeholder="Paste the map's address, for example http://…/map/#10/45.5/-100.25">
+  <p class="quiet">Open the map, move it to the area, copy the address from the browser's address bar (it ends with #zoom/latitude/longitude), and paste it here. Only the zoom/latitude/longitude part works too.</p>
+  <p class="error" id="first-visit-error" role="alert"></p>
+  <div class="row">
+    <button class="primary" id="first-visit-save">Save</button>
+    <a class="button" id="first-visit-open" href="../map/" target="_blank" rel="noopener" hidden>Open Map Here</a>
+    <button id="first-visit-clear" hidden>Use Built Regions</button>
+  </div>
+</section>
+
 <section class="card" id="cleanup" hidden>
   <h2>Free Up Storage</h2>
   <p id="cleanup-text"></p>
