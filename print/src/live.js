@@ -90,7 +90,7 @@ export const partnerOf = (m, me) => (m.to === "*" ? "*" : m.from === me ? m.to :
 /** The conversations, newest first: the group always first, then each person. nameOf(uid):
  *  a person's name for a conversation that has only this browser's messages so far. */
 export function conversations(list, me, nameOf = (uid) => uid) {
-  const by = new Map([["*", { partner: "*", name: "Group (Private)", last: null, unread: 0 }]]);
+  const by = new Map([["*", { partner: "*", name: "Team Channel", last: null, unread: 0 }]]);
   for (const m of list) {
     const p = partnerOf(m, me);
     const c = by.get(p) || { partner: p, name: m.mine ? nameOf(p) : m.name, last: null, unread: 0 };

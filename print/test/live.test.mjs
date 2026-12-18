@@ -59,7 +59,7 @@ test("conversations: the group first, then people, newest first, with unread cou
     { id: "d", from: ME, name: "Desk", to: "test-phone-0002", text: "4", time: "2026-01-31T12:03:00Z", mine: true },
   ];
   const c = conversations(list, ME);
-  assert.deepEqual(c.map((x) => [x.partner, x.name, x.unread]), [["*", "Group (Private)", 1], ["test-phone-0002", "Bravo", 1], ["test-phone-0001", "Alpha", 0]]);
+  assert.deepEqual(c.map((x) => [x.partner, x.name, x.unread]), [["*", "Team Channel", 1], ["test-phone-0002", "Bravo", 1], ["test-phone-0001", "Alpha", 0]]);
   assert.equal(partnerOf(list[3], ME), "test-phone-0002");
   assert.deepEqual(conversations([], ME).map((x) => x.partner), ["*"]);
 });

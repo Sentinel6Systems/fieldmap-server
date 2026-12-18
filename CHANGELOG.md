@@ -2,6 +2,8 @@
 
 ## Since v1.0.0
 
+- **Comms: the conversation with everybody is the Team Channel.** It was called **Group (Private)**, which reads like a
+  message to one person. **Team Channel** is the name the app uses.
 - **Comms: Messages and Push-to-Talk are two cards.** The **Display Name** and **My Location** stay on top for both. **Messages**
   and **Push-to-Talk** each have a card (the card style of the Admin pages) with its own heading and space between them.
   The Push-to-Talk card starts with the status strip and a **Listen** button of normal size (not a bar across the page),

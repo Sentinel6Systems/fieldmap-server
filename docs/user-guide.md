@@ -537,7 +537,7 @@ enabled on the server (Admin › Services). Nobody has to share their own locati
 
 1. Open **Comms** in the header (its older address, `/map/?messages`, still opens it). Enter a **Display Name** the first
    time: it is your name in all of Comms. **Messages** is the first card of Comms, under it.
-2. Choose the conversation: **Group (Private)** goes to everybody on this server; or pick one active device for a
+2. Choose the conversation: **Team Channel** goes to everybody on this server; or pick one active device for a
    direct message.
 3. Type up to 140 characters in **Message** and press **Send** (or Enter).
 
