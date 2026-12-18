@@ -2,6 +2,13 @@
 
 ## Since v1.0.0
 
+- **The app download no longer uses GitHub's API.** `./scripts/app.sh fetch` and the daily check failed with "GitHub answered
+  403" on a home network whose public address had used up the 60 unauthenticated API requests an hour (all devices behind
+  it share them). They now read the newest release from the redirect of `github.com/<APP_REPO>/releases/latest` and
+  download `fieldmap-android-<tag>.apk` and its `.sha256` file from the release; there is no request to `api.github.com`.
+  The checksum comes from the `.sha256` file: without it, on a mismatch, or for a file that is not an app, nothing is
+  replaced. The version is the tag without its leading `v` (the same version is not downloaded again), and a redirect that
+  is not this repository's release tag on github.com replaces nothing and says so in plain words. Everything else is as before.
 - **The server looks for a newer Fieldmap app once a day.** Both installers set up `fieldmap-app-check.timer` (daily, a
   random delay of up to 6 hours, and at the next start when the server was off at the time), which runs
   `scripts/app.sh check` as the user of the services, not as root. A new release replaces the file only after the whole

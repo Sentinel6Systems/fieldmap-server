@@ -5,7 +5,7 @@ Devices on the box's network download the app from the Devices page (phones/, at
 and install it from there: no app store, no account. This tool puts the app file in place:
 the newest published release, or a file of your own. tools/remote-server.py serves it.
 
-  app-file.py fetch                 the newest release published on GitHub, when it is newer
+  app-file.py fetch                 the newest release published on GitHub, when it differs from the app on the server
   app-file.py check                 the same, once a day by fieldmap-app-check.timer: it never fails the run
   app-file.py add <file.apk> [version]   a file of your own instead
   app-file.py status                which app the box offers
@@ -13,6 +13,10 @@ the newest published release, or a file of your own. tools/remote-server.py serv
 
 It keeps data/app/fieldmap.apk and data/app/app.json (version, SHA-256, size, where from).
 A file added by hand stays until it is removed: "fetch" leaves it alone.
+It never uses GitHub's API (which answers only 60 requests an hour for all devices behind one public address, so a
+home network can be refused). It reads the web page github.com/<APP_REPO>/releases/latest, which answers with a
+redirect to the release's tag, and downloads fieldmap-android-<tag>.apk and the fieldmap-android-<tag>.apk.sha256
+beside it from the release. The checksum in the .sha256 file is the one the download must match.
 It also keeps data/app/check.json, which the Devices page reads: when GitHub was last asked and answered ("checked"),
 when it was last tried and whether that worked ("tried", "ok"), and whether the download is on ("auto").
 
@@ -29,6 +33,7 @@ import shutil
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -121,9 +126,49 @@ def write_check(**changes):
         pass
 
 
-def get(url, accept="application/vnd.github+json"):
+def get(url, accept="application/octet-stream"):
     request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": "fieldmap-server"})
     return urllib.request.urlopen(request, timeout=TIMEOUT)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Reads a redirect instead of following it: the answer is the address, not the page behind it."""
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,31}")
+
+
+def latest_tag(url=None):
+    """The tag of the newest release, read from where github.com/<repo>/releases/latest redirects to
+    (/<repo>/releases/tag/<tag>). None when no release is published. ValueError, in plain words, for anything else."""
+    url = url or "https://github.com/%s/releases/latest" % REPO
+    request = urllib.request.Request(url, headers={"User-Agent": "fieldmap-server"})
+    try:
+        answer = OPENER.open(request, timeout=TIMEOUT)
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code == 404:
+            return None
+        if e.code not in (301, 302, 303, 307, 308):
+            raise ValueError("GitHub answered %s." % e.code)
+        location = e.headers.get("Location") or ""
+    except OSError as e:
+        raise ValueError("Could not ask GitHub for the newest app: %s" % e)
+    else:
+        answer.close()
+        location = ""
+    where = urllib.parse.urlparse(urllib.parse.urljoin(url, location)) if location else None
+    if where is None or where.scheme != "https" or where.hostname != "github.com" or where.port:
+        raise ValueError("GitHub did not say which app release is the newest, so nothing was checked.")
+    parts = urllib.parse.unquote(where.path).strip("/").split("/")
+    if len(parts) == 3 and parts[2] == "releases" and "/".join(parts[:2]).lower() == REPO.lower():
+        return None                         # the repository has no release yet
+    if len(parts) != 5 or parts[2:4] != ["releases", "tag"] or "/".join(parts[:2]).lower() != REPO.lower() or not TAG.fullmatch(parts[4]):
+        raise ValueError("GitHub sent the request to an address the server does not know, so nothing was checked.")
+    return parts[4]
 
 
 def fetch():
@@ -157,35 +202,49 @@ def check():
         return "The app could not be checked (%s: %s). Trying again tomorrow." % (type(e).__name__, e)
 
 
+def read_sha256(tag, name):
+    """The checksum from <name>.sha256 in the release. ValueError, in plain words, when there is none."""
+    url = "https://github.com/%s/releases/download/%s/%s.sha256" % (REPO, urllib.parse.quote(tag), urllib.parse.quote(name))
+    try:
+        with get(url, "text/plain") as r:
+            text = r.read(4096).decode("ascii", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise ValueError("The release %s has no checksum file (%s.sha256), so its app is not installed. Nothing was changed." % (tag, name))
+        raise ValueError("GitHub answered %s." % e.code)
+    except OSError as e:
+        raise ValueError("Could not download the checksum of the app: %s" % e)
+    found = re.match(r"\s*([0-9A-Fa-f]{64})(\s|$)", text)
+    if not found:
+        raise ValueError("The checksum file of the release %s cannot be read, so its app is not installed. Nothing was changed." % tag)
+    return found.group(1).lower()
+
+
 def fetch_release():
     """(a line, whether GitHub was asked and answered)."""
     have = current()
     if have and have.get("source") == "by hand":
         return "The app on this server was added manually (%s). The server keeps it. To use the published app, type ./scripts/app.sh remove, then ./scripts/app.sh fetch." % have["version"], False
-    try:
-        with get("https://api.github.com/repos/%s/releases/latest" % REPO) as r:
-            release = json.load(r)
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return "No release of the Fieldmap app is published yet (%s). To add an app file, type ./scripts/app.sh add <file.apk>." % REPO, True
-        raise ValueError("GitHub answered %s." % e.code)
-    except (OSError, ValueError) as e:
-        raise ValueError("Could not ask GitHub for the newest app: %s" % e)
-    apks = [a for a in release.get("assets", []) if str(a.get("name", "")).endswith(".apk") and "debug" not in a.get("name", "")]
-    if not apks:
-        return "The newest release (%s) has no app file in it." % release.get("tag_name", "?"), True
-    asset = apks[0]
-    want = str(asset.get("digest") or "")
-    want = want[7:] if want.startswith("sha256:") else ""
-    version = release.get("tag_name") or asset["name"]
-    if have and want and have.get("sha256") == want:
+    tag = latest_tag()
+    if tag is None:
+        return "No release of the Fieldmap app is published yet (%s). To add an app file, type ./scripts/app.sh add <file.apk>." % REPO, True
+    version = re.sub(r"^[vV]", "", tag)
+    if have and re.sub(r"^[vV]", "", str(have.get("version"))) == version:
         return "The app on this server is up to date: %s." % have["version"], True
-    if not 0 < int(asset.get("size") or 0) <= MAX_BYTES:
-        raise ValueError("The app file in the release is not a size an app can be.")
+    name = "fieldmap-android-%s.apk" % tag
+    want = read_sha256(tag, name)
     os.makedirs(APP, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=APP, suffix=".download", delete=False) as tmp:
         try:
-            with get(asset["browser_download_url"], "application/octet-stream") as r:
+            try:
+                r = get("https://github.com/%s/releases/download/%s/%s" % (REPO, urllib.parse.quote(tag), urllib.parse.quote(name)))
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    raise ValueError("The newest release (%s) has no app file in it." % tag)
+                raise ValueError("GitHub answered %s." % e.code)
+            with r:
+                if int(r.headers.get("Content-Length") or 0) > MAX_BYTES:
+                    raise ValueError("The app file in the release is not a size an app can be.")
                 got = 0
                 for block in iter(lambda: r.read(1 << 20), b""):
                     got += len(block)
@@ -193,7 +252,7 @@ def fetch_release():
                         raise ValueError("The app file is larger than it said.")
                     tmp.write(block)
             tmp.close()
-            if want and sha256(tmp.name) != want:
+            if sha256(tmp.name) != want:
                 raise ValueError("The downloaded app file is not the one the release lists (its SHA-256 differs). Nothing was changed.")
             check_apk(tmp.name)
             info = put(tmp.name, version, "github")

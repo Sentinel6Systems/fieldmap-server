@@ -786,13 +786,21 @@ at all. It does not rely on the router, over IPv4 and IPv6: some routers let IPv
 ## The app file on the server
 
 The installers put the newest published release of the app on the server (`./scripts/app.sh fetch`, from the app's
-GitHub releases, only when it is newer; its SHA-256 is checked against the one GitHub lists). The server then keeps it
-for its devices, also when it has no internet later. It is offered only on the server's own network, never through the
-remote gateway.
+GitHub releases, only when the version differs; its SHA-256 is checked against the `.sha256` file of the release). The
+server then keeps it for its devices, also when it has no internet later. It is offered only on the server's own network,
+never through the remote gateway.
+
+It never uses GitHub's REST API (`api.github.com`), which answers only 60 requests an hour for all devices behind one public
+address, so a home network can be refused. It reads the web address `https://github.com/<APP_REPO>/releases/latest`, which
+redirects to `/releases/tag/<tag>` (the redirect is read, not followed), and downloads
+`releases/download/<tag>/fieldmap-android-<tag>.apk` and the `.sha256` file beside it. The version is the tag without its
+leading `v`; the same version as the server's is not downloaded again. A release without the `.sha256` file, a download that
+does not match it, a file that is not an app, or a redirect to anything but this repository's tag on github.com (no release,
+another host) replaces nothing.
 
 ```bash
 ./scripts/app.sh status                    # which app the server offers
-./scripts/app.sh fetch                     # the newest published release, when it is newer
+./scripts/app.sh fetch                     # the newest published release, when its version differs
 ./scripts/app.sh add <file.apk> [version]  # a file of your own instead (fetch leaves it alone from then on)
 ./scripts/app.sh remove                    # offer none
 ```
@@ -807,8 +815,8 @@ while the server was off happens at the next start). The service is a oneshot th
 of the services, not as root, with `NoNewPrivileges`, `PrivateTmp` and `ProtectSystem=strict`; it may write only `data/app/`.
 It makes outbound HTTPS requests to GitHub and needs no port and no firewall rule.
 
-- A new release replaces the file only after the whole download has passed the checks (its SHA-256 against the one GitHub
-  lists, and that it is an Android app); until then the server keeps offering the old file, never a half one.
+- A new release replaces the file only after the whole download has passed the checks (its SHA-256 against the `.sha256` file
+  of the release, and that it is an Android app); until then the server keeps offering the old file, never a half one.
 - An app added by hand (`app.sh add`) is not replaced and not compared. `APP_FETCH=off` is never downloaded: `schedule` removes
   the timer and the service (run the installer again, or `./scripts/app.sh schedule`, after changing it), and a stray run
   asks nothing. `./scripts/app.sh schedule remove` removes them too; the installers do that for a server without remote access.
