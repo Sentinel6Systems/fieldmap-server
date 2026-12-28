@@ -414,7 +414,7 @@ runs in the browser, with no internet.
    - Viewshed: **Observer Height (AGL)**, **Target Height (AGL)** (0 means "can I see the ground there") and
      **Radius**, up to 50 km (31 mi). A wide viewshed takes longer: at 50 km about four times as long as at 25 km.
    - Radio Coverage: the frequency (presets for MURS, 2 m and 70 cm amateur, GMRS/FRS and 915 MHz LoRa, or any
-     value), **Antenna Height A** and **Antenna Height B**, and **Radius**.
+     value), **Antenna Height A** and **Antenna Height B**, and **Radius** (up to 50 km; a wide radius takes several seconds).
    - **Overlay Opacity** (Area Coverage): how strongly the colors lie on the map, 0 to 50 % (45 % at first). It
      changes at once and nothing is worked out again; the printed sheet is as before.
 

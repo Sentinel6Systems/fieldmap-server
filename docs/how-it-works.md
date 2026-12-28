@@ -128,10 +128,11 @@ The worker fetches the elevation tiles around the point (cached for the session)
 square grid in meters around the point at the data's resolution (about 30 m at zoom 12), and runs an R2 viewshed (a
 ray from the observer to every edge cell; each cell takes the answer of the ray passing closest to its center) or, for
 radio, radials from the transmitter one grid cell apart at the edge, testing the path to every point on them. Radio
-work grows with the cube of the radius, so past 12 km its grid coarsens to radius / 400 (63 m at 25 km, 125 m at 50 km).
+work grows with the cube of the radius, so past about 24 km its grid coarsens to radius / 800 (62 m at 50 km).
 A viewshed always uses the data's resolution, so at 50 km it has four times the cells of 25 km and takes longer. Moving a point
 or changing an input cancels a run in progress. Measured on a desktop browser (a mid-range phone is perhaps three
-times slower; not measured on one): viewshed 10 km 0.2 s, 25 km 0.8 s; radio 10 km 0.9 s, 25 km 1.6 s.
+times slower; not measured on one): viewshed 10 km 0.2 s, 25 km 0.8 s; radio 10 km 0.9 s,
+25 km 1.6 s (before the finer radio grid). On made-up terrain in Node: viewshed 50 km 1.2 s, radio 50 km 6.6 s.
 
 **Checks** (`cd print && npm test`, Node 22 or later): synthetic terrain with a known answer (cone, conical pit, pit with
 vertical walls, single ridge, the radio horizon over flat ground) and the formulas against ITU-R P.525 and P.526 worked

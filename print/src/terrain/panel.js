@@ -144,8 +144,8 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
       if (t.kind === "area") {
         if (!t.point) { area = null; drawMap(); setStatus("Press Place, then tap the map."); return; }
         const dataRes = pixelMetres(t.point.lat, src.maxzoom);
-        // Radio paths cost radius³: past 12 km the grid coarsens to radius / 400.
-        const res = t.mode === "radio" ? Math.max(dataRes, t.radius / 400) : dataRes;
+        // Radio paths cost radius³: past about 24 km the grid coarsens to radius / 800 (62 m at 50 km).
+        const res = t.mode === "radio" ? Math.max(dataRes, t.radius / 800) : dataRes;
         const params = t.mode === "viewshed"
           ? { obsH: t.obsH, tgtH: t.tgtH, k: t.kVis, radius: t.radius }
           : { txH: t.txH, rxH: t.rxH, fMHz: t.freq, k: t.kRadio, radius: t.radius };
