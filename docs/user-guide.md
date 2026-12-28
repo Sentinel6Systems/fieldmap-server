@@ -410,7 +410,7 @@ runs in the browser, with no internet.
 3. Press **Place** and tap the map to set each point. Drag a point to move it.
 4. Set the heights and range:
    - Viewshed: **Observer Height (AGL)**, **Target Height (AGL)** (0 means "can I see the ground there") and
-     **Radius**, up to 25 km.
+     **Radius**, up to 50 km (31 mi). A wide viewshed takes longer: at 50 km about four times as long as at 25 km.
    - Radio Coverage: the frequency (presets for MURS, 2 m and 70 cm amateur, GMRS/FRS and 915 MHz LoRa, or any
      value), **Antenna Height A** and **Antenna Height B**, and **Radius**.
    - **Overlay Opacity** (Area Coverage): how strongly the colors lie on the map, 0 to 50 % (45 % at first). It

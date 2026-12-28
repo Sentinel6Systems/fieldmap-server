@@ -31,7 +31,7 @@ const FREQS = [["MURS 151 MHz", 151.82], ["2 m Amateur 146 MHz", 146], ["GMRS / 
 const OBSERVER = [["Standing", 6 * FT]];
 const TARGETS = [["Ground", 0], ["Person", 6 * FT], ["Building", 30 * FT]];
 const ANTENNAS = [["Handheld", 5 * FT], ["Vehicle Roof", 6 * FT], ["Mast", 30 * FT]];
-const MAX_RADIUS = 25000;
+const MAX_RADIUS = 50000;
 const EMPTY_IMG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 /** Set up the Terrain Analysis view. Resolves to a controller (available: false when there is

@@ -85,7 +85,7 @@ The print tool's terrain tools run in the browser, in a web worker, from the ser
 
 - **Viewshed**: what can be seen by eye from a point. Place the observer (tap **Place**, then the map; drag it to
   move it), set the observer's height above ground (6 ft standing) and the target's (0 ft = can I see the ground there;
-  presets 6 ft person and 30 ft building, or any value) and a radius of 1 to 25 km. The overlay shows the ground that
+  presets 6 ft person and 30 ft building, or any value) and a radius of 1 to 50 km. The overlay shows the ground that
   is visible, and with a target height also where the target is visible but the ground beneath it is not.
 - **Radio**: where a handheld, vehicle or base radio can likely reach on VHF and UHF. Frequency presets: MURS 151 MHz,
   2 m amateur 146 MHz, GMRS/FRS 462 MHz, 70 cm amateur 440 MHz and 915 MHz ISM (LoRa, Meshtastic), or any frequency
@@ -128,7 +128,8 @@ The worker fetches the elevation tiles around the point (cached for the session)
 square grid in meters around the point at the data's resolution (about 30 m at zoom 12), and runs an R2 viewshed (a
 ray from the observer to every edge cell; each cell takes the answer of the ray passing closest to its center) or, for
 radio, radials from the transmitter one grid cell apart at the edge, testing the path to every point on them. Radio
-work grows with the cube of the radius, so past 12 km its grid coarsens to radius / 400 (63 m at 25 km). Moving a point
+work grows with the cube of the radius, so past 12 km its grid coarsens to radius / 400 (63 m at 25 km, 125 m at 50 km).
+A viewshed always uses the data's resolution, so at 50 km it has four times the cells of 25 km and takes longer. Moving a point
 or changing an input cancels a run in progress. Measured on a desktop browser (a mid-range phone is perhaps three
 times slower; not measured on one): viewshed 10 km 0.2 s, 25 km 0.8 s; radio 10 km 0.9 s, 25 km 1.6 s.
 

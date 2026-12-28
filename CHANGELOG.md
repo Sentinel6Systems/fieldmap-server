@@ -2,6 +2,8 @@
 
 ## Since v1.0.0
 
+- **Terrain Analysis: radius up to 50 km (31 mi), was 25 km.** Viewshed and Radio Coverage. The viewshed keeps the
+  data's full resolution, so at 50 km it takes about four times as long as at 25 km; radio coarsens past 12 km as before.
 - **First Visit View: the owner sets where a first-time visitor of the map lands.** A card on the Map Builder page (behind the
   Access Code): paste the map's address (`.../map/#zoom/lat/lon`, or just `zoom/lat/lon`), **Save**, and the card shows the
   view in words with **Open Map Here**; **Use Built Regions** goes back to the automatic choice. The map opens on a place in the
