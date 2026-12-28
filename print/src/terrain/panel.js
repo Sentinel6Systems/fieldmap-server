@@ -10,7 +10,7 @@ import {
 } from "./draw.js";
 import { inverse, destination, fmtBearing } from "../geo.js";
 import { toMGRS, zoneFor } from "../utm.js";
-import { coordText } from "../coords.js";
+import { coordText, parsePosition } from "../coords.js";
 import { declinationInfo } from "../declination.js";
 
 export const TERRAIN_SOURCES = ["terrain-overlay", "terrain-lines"];
@@ -49,6 +49,7 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
   const engine = new TerrainEngine(new URL("terrain-worker.js", document.baseURI).href, src);
   const body = root.querySelector("#terrain-controls");
   let picking = null;              // "point" | "a" | "b" while waiting for a tap
+  let pointError = "";             // a typed position that could not be read, shown under the points until the next change
   let area = null;                 // { result, t } of the last area run
   let line = null;                 // { heights, step, pts, prof, t } of the last line run
   let status = "", timer = 0;
@@ -89,7 +90,7 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
       el.title = "Drag to move";
       const m = new maplibregl.Marker({ element: el, draggable: true, anchor: "center" });
       m.on("dragstart", () => { engine.cancel(); setStatus("Moving the point…"); });
-      m.on("dragend", () => { const ll = m.getLngLat(); t[key] = { lng: ll.lng, lat: ll.lat }; save(); render(); schedule(0); });
+      m.on("dragend", () => { const ll = m.getLngLat(); t[key] = { lng: ll.lng, lat: ll.lat }; pointError = ""; save(); render(); schedule(0); });
       markers[key] = m;
     }
     markers[key].getElement().textContent = label;
@@ -237,10 +238,22 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
 
   function pointRow(key, label) {
     const p = t[key];
-    const txt = p ? coordText(p.lat, p.lng) : "not placed";
+    // The position can be typed (MGRS, UTM, decimal degrees or DMS): Enter, or leaving the field, sets the point.
+    const pos = h("input", { type: "text", class: "terrain-point-pos", value: p ? coordText(p.lat, p.lng) : "", placeholder: "Type coordinates or press Place",
+      spellcheck: "false", autocomplete: "off", "aria-label": `${label} coordinates` });
+    pos.onchange = () => {
+      const q = parsePosition(pos.value);
+      if (!q) { pointError = "Those coordinates could not be read. Use MGRS, UTM, or latitude and longitude, as the map writes them."; render(); return; }
+      pointError = "";
+      t[key] = { lat: q.lat, lng: q.lng };
+      if (picking === key) { picking = null; map.getCanvas().style.cursor = ""; }
+      if (!map.getBounds().contains([q.lng, q.lat])) map.easeTo({ center: [q.lng, q.lat], duration: 400 });
+      save(); render(); schedule(0);
+    };
+    pos.onkeydown = (e) => { if (e.key === "Enter") pos.blur(); };
     const btn = h("button", { type: "button", class: `secondary compact${picking === key ? " active" : ""}`, text: picking === key ? "Tap the map…" : p ? "Move" : "Place",
       onclick: () => { picking = picking === key ? null : key; map.getCanvas().style.cursor = picking ? "crosshair" : ""; render(); } });
-    return h("div", { class: "terrain-point" }, h("span", { class: "terrain-point-label", text: label }), h("span", { class: "terrain-point-pos", text: txt }), btn);
+    return h("div", { class: "terrain-point" }, h("span", { class: "terrain-point-label", text: label }), pos, btn);
   }
 
   function render() {
@@ -257,7 +270,8 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
     const radio = t.mode === "radio";
     if (t.kind === "area") body.append(pointRow("point", radio ? "Transmitter" : "Observer"));
     else body.append(pointRow("a", radio ? "A (Transmitter)" : "A (Observer)"), pointRow("b", radio ? "B (Receiver)" : "B (Target)"));
-    body.append(h("div", { class: "hint", text: "Press Place or Move, then tap the map. Drag a point to move it." }));
+    body.append(h("div", { class: "hint", text: "Press Place or Move, then tap the map, or type the coordinates and press Enter. Drag a point to move it." }));
+    if (pointError) body.append(h("div", { class: "hint error", role: "alert", text: pointError }));
 
     if (!radio) {
       body.append(heightRow("Observer Height (AGL)", "obsH", OBSERVER, { cheap: "analyse" }));
@@ -398,7 +412,7 @@ export async function initTerrain({ map, tilesBase, state, saveSettings, root, o
     onClick(e) {
       if (!picking) return false;
       t[picking] = { lng: e.lngLat.lng, lat: e.lngLat.lat };
-      picking = null; map.getCanvas().style.cursor = "";
+      picking = null; map.getCanvas().style.cursor = ""; pointError = "";
       save(); render(); schedule(0);
       return true;
     },

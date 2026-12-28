@@ -407,7 +407,9 @@ runs in the browser, with no internet.
    radio can probably reach).
 2. Under **Mode**, choose **Area Coverage** (everything around one point) or **Point-to-Point** (a profile between
    two points, A and B).
-3. Press **Place** and tap the map to set each point. Drag a point to move it.
+3. Press **Place** and tap the map to set each point, or type its coordinates in the field beside it and press Enter:
+   MGRS, UTM, or latitude and longitude in decimal degrees or degrees, minutes and seconds (with signs or N/S/E/W).
+   Drag a point to move it.
 4. Set the heights and range:
    - Viewshed: **Observer Height (AGL)**, **Target Height (AGL)** (0 means "can I see the ground there") and
      **Radius**, up to 50 km (31 mi). A wide viewshed takes longer: at 50 km about four times as long as at 25 km.

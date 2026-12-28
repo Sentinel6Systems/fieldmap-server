@@ -1,4 +1,4 @@
-import { toUTM, bandFor, toMGRS } from "./utm.js";
+import { toUTM, bandFor, toMGRS, fromUTM } from "./utm.js";
 
 // Coordinate Format: how the map on screen writes a position, as in the app (Menu > Settings >
 // Coordinate Format). The choice is kept in this browser. The printed sheets always use MGRS.
@@ -39,4 +39,84 @@ export function coordText(lat, lng, brief = false, key = format) {
   }
   if (key === "dms") return `${dms(lat, "N", "S", brief)} ${dms(lng, "E", "W", brief)}`;
   return decimal(lat, lng);
+}
+
+/* ---------- typed positions ---------- */
+
+const BANDS = "CDEFGHJKLMNPQRSTUVWX";
+const inRange = (lat, lng) => Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+
+/** MGRS ("6V UP 66069 01089", "6VUP6606901089", 1 to 5 digits each) to {lat, lng}, or null. The position is the
+ *  middle of the square the digits name, so it reads back as the same reference. */
+function parseMGRS(text) {
+  const m = text.replace(/\s+/g, "").toUpperCase().match(/^(\d{1,2})([C-HJ-NP-X])([A-HJ-NP-Z])([A-HJ-NP-V])(\d*)$/);
+  if (!m || m[5].length % 2 || m[5].length > 10) return null;
+  const zone = +m[1], band = m[2], digits = m[5].length / 2;
+  if (zone < 1 || zone > 60) return null;
+  const col = ["ABCDEFGH", "JKLMNPQR", "STUVWXYZ"][(zone - 1) % 3].indexOf(m[3]);
+  const row = (zone % 2 === 1 ? "ABCDEFGHJKLMNPQRSTUV" : "FGHJKLMNPQRSTUVABCDE").indexOf(m[4]);
+  if (col < 0 || row < 0) return null;
+  const scale = 10 ** (5 - digits);
+  const easting = (col + 1) * 100000 + (digits ? +m[5].slice(0, digits) * scale : 0) + scale / 2;
+  const north100 = row * 100000 + (digits ? +m[5].slice(digits) * scale : 0) + scale / 2;
+  const hemisphere = band >= "N" ? "N" : "S";
+  const south = -80 + BANDS.indexOf(band) * 8, north = band === "X" ? 84 : south + 8;
+  // The letters repeat every 2000 km of northing: take the cycle that lands in the latitude band.
+  for (let k = 0; k < 5; k++) {
+    const p = fromUTM(zone, hemisphere, easting, north100 + k * 2000000);
+    if (p.lat >= south - 0.5 && p.lat < north + 0.5) return inRange(p.lat, p.lon) ? { lat: p.lat, lng: p.lon } : null;
+  }
+  return null;
+}
+
+/** UTM ("6V 366069E 6801089N", "6V 366069 6801089", "6N 366069 6801089") to {lat, lng}, or null. */
+function parseUTM(text) {
+  const m = text.toUpperCase().match(/^(\d{1,2})\s*([C-HJ-NP-X])\s+(\d{5,6}(?:\.\d+)?)\s*M?\s*E?[\s,]+(\d{1,7}(?:\.\d+)?)\s*M?\s*N?$/);
+  if (!m || +m[1] < 1 || +m[1] > 60) return null;
+  const p = fromUTM(+m[1], m[2] >= "N" ? "N" : "S", +m[3], +m[4]);
+  return inRange(p.lat, p.lon) ? { lat: p.lat, lng: p.lon } : null;
+}
+
+/** One angle: degrees, or degrees and minutes, or degrees, minutes and seconds, with a sign or a letter. */
+const ANGLE = /([NSEW])?\s*(-?\d+(?:\.\d+)?)\s*(?:°|º|d|deg|\s)?\s*(?:(\d+(?:\.\d+)?)\s*(?:'|′|’|m|min|\s)?\s*(?:(\d+(?:\.\d+)?)\s*(?:"|″|”|''|s|sec)?)?)?\s*([NSEW])?/y;
+
+/** Latitude and longitude, in decimal degrees or degrees, minutes and seconds, to {lat, lng}, or null. */
+function parseLatLng(text) {
+  const t = text.toUpperCase().replace(/,/g, " ").replace(/\s+/g, " ").trim();
+  // Two plain numbers: latitude, then longitude.
+  const plain = t.match(/^(-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)$/);
+  if (plain) return inRange(+plain[1], +plain[2]) ? { lat: +plain[1], lng: +plain[2] } : null;
+  const parts = [];
+  ANGLE.lastIndex = 0;
+  while (ANGLE.lastIndex < t.length && parts.length < 3) {
+    const at = ANGLE.lastIndex, m = ANGLE.exec(t);
+    if (!m || ANGLE.lastIndex === at) return null;
+    // "N45 00.54 E10 04.83": a letter after an angle that already has one belongs to the next angle.
+    if (m[1] && m[5]) ANGLE.lastIndex = m.index + m[0].length - 1;
+    const [deg, min, sec] = [m[2], m[3], m[4]];
+    if (min !== undefined && deg.includes(".")) return null;     // minutes only after whole degrees
+    if (sec !== undefined && min.includes(".")) return null;     // seconds only after whole minutes
+    if ((min !== undefined && +min >= 60) || (sec !== undefined && +sec >= 60)) return null;
+    const value = Math.abs(+deg) + (min ? +min / 60 : 0) + (sec ? +sec / 3600 : 0);
+    const letter = m[1] || (m[1] ? "" : m[5]) || "";
+    if (letter && deg.startsWith("-")) return null;
+    parts.push({ value: deg.startsWith("-") || letter === "S" || letter === "W" ? -value : value, letter });
+    while (t[ANGLE.lastIndex] === " ") ANGLE.lastIndex++;
+  }
+  if (parts.length !== 2 || ANGLE.lastIndex < t.length) return null;
+  let [a, b] = parts;
+  const isLng = (p) => p.letter === "E" || p.letter === "W", isLat = (p) => p.letter === "N" || p.letter === "S";
+  if ((isLat(a) && isLat(b)) || (isLng(a) && isLng(b))) return null;
+  if (isLng(a) || isLat(b)) [a, b] = [b, a];             // "149°W 61°N": longitude written first
+  return inRange(a.value, b.value) ? { lat: a.value, lng: b.value } : null;
+}
+
+/**
+ * A position typed by hand, in any of the formats the map writes: MGRS, UTM, decimal degrees or degrees, minutes and
+ * seconds (with signs or N/S/E/W). Returns {lat, lng}, or null when the text is not a position.
+ */
+export function parsePosition(text) {
+  const t = String(text || "").trim();
+  if (!t) return null;
+  return parseMGRS(t) || parseUTM(t) || parseLatLng(t);
 }

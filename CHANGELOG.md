@@ -2,6 +2,9 @@
 
 ## Since v1.0.0
 
+- **Terrain Analysis: type a point's coordinates.** The Transmitter, Observer, A and B rows have a field: type MGRS,
+  UTM, or latitude and longitude (decimal degrees, or degrees, minutes and seconds, with signs or N/S/E/W) and press
+  Enter. The map moves to the point when it is out of view. Coordinates it cannot read are refused with a message.
 - **Terrain Analysis: radius up to 50 km (31 mi), was 25 km.** Viewshed and Radio Coverage. The viewshed keeps the
   data's full resolution, so at 50 km it takes about four times as long as at 25 km; radio coarsens past 12 km as before.
 - **First Visit View: the owner sets where a first-time visitor of the map lands.** A card on the Map Builder page (behind the
