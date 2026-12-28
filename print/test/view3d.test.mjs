@@ -21,3 +21,16 @@ test("full tile URLs are kept as they are", () => {
   assert.deepEqual(p.source.tiles, ["http://198.51.100.1/e/{z}/{x}/{y}.webp"]);
   assert.equal(p.source.encoding, "mapbox");
 });
+
+import { clampExaggeration, EXAGGERATION } from "../src/view3d.js";
+
+test("exaggeration: true height by default, kept within 1x to 3x", () => {
+  assert.equal(EXAGGERATION.default, 1);
+  assert.equal(terrainStyle(SRC).terrain.exaggeration, 1);
+  assert.equal(terrainStyle(SRC, "", 2.2).terrain.exaggeration, 2.2);
+  assert.equal(clampExaggeration("1.3"), 1.3);
+  assert.equal(clampExaggeration(0.2), 1);
+  assert.equal(clampExaggeration(9), 3);
+  assert.equal(clampExaggeration("junk"), 1);
+  assert.equal(clampExaggeration(null), 1);
+});

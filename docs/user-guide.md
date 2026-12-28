@@ -145,8 +145,9 @@ left it, and the first time on the regions that were built.
 
 **3D Terrain:** the **3D** button under the zoom buttons raises the ground from the elevation data and tilts the map.
 It works with every tab: markers, routes and Terrain Analysis results lie on the raised ground. Right-drag (or drag
-with two fingers) to change the tilt and turn the map. Press **3D** again for a flat map, straight down. The
-heights are drawn 1.5 times as high as they are, so gentle ground still shows. This browser keeps the choice. The
+with two fingers) to change the tilt and turn the map. Press **3D** again for a flat map, straight down.
+**Layers** › **3D Terrain** › **Exaggeration** sets how high the ground is drawn: 1.0x is true height (the default),
+up to 3.0x so gentle ground still shows. This browser keeps both choices. The
 button shows only when the server has elevation data. Printed maps are always flat.
 
 **First Visit View:** the owner of the server can choose where someone who has not used the map in this browser yet is
