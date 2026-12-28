@@ -13,6 +13,8 @@ import { toGeoJSON, fromGeoJSON, fileName } from "./drawings.js";
 import { UNITS, defaultUnit, unitMetres, shapeRing, shapeCenter, shapeSummary, shapeLegs, shapeInsideText, fmtLength, SHAPE_NAMES } from "./shapes.js";
 import { SECTIONS, OWN_CONTROLS, DEFAULTS as LAYER_DEFAULTS, applyLayers, groupsOf } from "./layers.js";
 import { initTerrain, TERRAIN_SOURCES } from "./terrain/panel.js";
+import { findElevation } from "./terrain/client.js";
+import { View3dControl, DEM_SOURCE } from "./view3d.js";
 import { initWmmNotice } from "./wmm.js";
 import { startLive, browserUid, conversations, partnerOf, ageText, statusText, cleanText, MAX_NAME, BASE } from "./live.js";
 import { initPtt } from "./ptt.js";
@@ -441,6 +443,8 @@ const terrainReady = initTerrain({
   map, tilesBase: TILES, state, saveSettings, root: $("terrain"),
   onLayout: () => updateFootprint(),
 }).then((t) => { terrain = t; renderLayerPanel(); renderTerrainSwitch(); return t; });
+// The 3D Terrain button under the zoom buttons, when there are elevation tiles.
+findElevation(TILES).then((src) => { if (src) map.addControl(new View3dControl(src), "top-left"); });
 
 map.on("click", (e) => {
   if (justDragged) { justDragged = false; return; }
@@ -1538,12 +1542,13 @@ renderNewColor();
 
 scaleSel.onchange = () => { state.scale = +scaleSel.value; saveSettings(); updateFootprint(); };
 // Switch the map style in place: the sheet outline, markers and arrows are carried over.
-const OWN_SOURCES = ["grid", "footprint", "shapes", "arrows", "routes", "markers", "live", "people", "me", "temp", ...TERRAIN_SOURCES];
+const OWN_SOURCES = ["grid", "footprint", "shapes", "arrows", "routes", "markers", "live", "people", "me", "temp", DEM_SOURCE, ...TERRAIN_SOURCES];
 function redraw(diff = true) {
   map.setStyle(drawnStyle(), {
     diff,
     transformStyle: (prev, next) => !prev ? next : {
       ...next,
+      ...(prev.terrain ? { terrain: prev.terrain } : {}), ...(prev.sky ? { sky: prev.sky } : {}),   // 3D carries over
       sources: { ...next.sources, ...Object.fromEntries(OWN_SOURCES.filter((k) => prev.sources[k]).map((k) => [k, prev.sources[k]])) },
       layers: [...next.layers, ...prev.layers.filter((l) => OWN_SOURCES.includes(l.source))],
     },

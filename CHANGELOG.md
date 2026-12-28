@@ -2,6 +2,9 @@
 
 ## Since v1.0.0
 
+- **3D Terrain button on the map.** Under the zoom buttons: raises the ground from the elevation tiles (1.5x) and tilts
+  the map; works under every tab, carries over a Map Style change, kept per browser. Press again for a flat map. Shown
+  only with elevation data; printed maps stay flat.
 - **Terrain Analysis: type a point's coordinates.** The Transmitter, Observer, A and B rows have a field: type MGRS,
   UTM, or latitude and longitude (decimal degrees, or degrees, minutes and seconds, with signs or N/S/E/W) and press
   Enter. The map moves to the point when it is out of view. Coordinates it cannot read are refused with a message.

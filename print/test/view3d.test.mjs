@@ -1,0 +1,23 @@
+// Unit tests for the 3D Terrain parts of the map style (src/view3d.js). Run: npm test.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { terrainStyle, DEM_SOURCE } from "../src/view3d.js";
+
+const SRC = { tiles: ["/tiles/data/elevation/{z}/{x}/{y}.png"], encoding: "terrarium", minzoom: 0, maxzoom: 12, bounds: [-10, -10, 10, 10] };
+
+test("3D uses the elevation tiles as a raster-dem source, with full URLs", () => {
+  const p = terrainStyle(SRC, "http://192.0.2.10");
+  assert.deepEqual(p.source.tiles, ["http://192.0.2.10/tiles/data/elevation/{z}/{x}/{y}.png"]);
+  assert.equal(p.source.type, "raster-dem");
+  assert.equal(p.source.encoding, "terrarium");
+  assert.equal(p.source.maxzoom, 12);
+  assert.deepEqual(p.source.bounds, SRC.bounds);
+  assert.equal(p.terrain.source, DEM_SOURCE);
+  assert.ok(p.terrain.exaggeration >= 1);
+});
+
+test("full tile URLs are kept as they are", () => {
+  const p = terrainStyle({ ...SRC, tiles: ["http://198.51.100.1/e/{z}/{x}/{y}.webp"], encoding: "mapbox" });
+  assert.deepEqual(p.source.tiles, ["http://198.51.100.1/e/{z}/{x}/{y}.webp"]);
+  assert.equal(p.source.encoding, "mapbox");
+});

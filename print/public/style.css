@@ -311,3 +311,7 @@ details.terrain-more[open] { display: flex; flex-direction: column; gap: 6px; }
 .md-entry dt { color: var(--muted); }
 .md-entry dd { margin: 0; overflow-wrap: anywhere; }
 .md-entry button { margin-top: 6px; }
+
+/* 3D Terrain map button (view3d.js), under the zoom buttons */
+.maplibregl-ctrl-group button.fm-3d-button { font: 700 12px/1 var(--sans); letter-spacing: 0.02em; color: #333; }
+.maplibregl-ctrl-group button.fm-3d-button.active { background: var(--sig); color: var(--on-sig); }
