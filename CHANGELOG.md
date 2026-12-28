@@ -2,6 +2,8 @@
 
 ## Since v1.0.0
 
+- **Ground View.** While 3D is on, a button under 3D: tap the map to stand there 6 ft above the ground (height from the
+  finest elevation tiles) and look around by dragging or with the arrow keys; the button or Esc goes back to the map.
 - **3D Terrain button on the map.** Under the zoom buttons: raises the ground from the elevation tiles and tilts the map;
   Layers > 3D Terrain > Exaggeration sets 1.0x (true height, the default) to 3.0x; works under every tab, carries over a Map Style change, kept per browser. Press again for a flat map. Shown
   only with elevation data; printed maps stay flat.

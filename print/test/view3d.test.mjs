@@ -34,3 +34,13 @@ test("exaggeration: true height by default, kept within 1x to 3x", () => {
   assert.equal(clampExaggeration("junk"), 1);
   assert.equal(clampExaggeration(null), 1);
 });
+
+import { lookAfterDrag, LOOK, EYE_HEIGHT } from "../src/view3d.js";
+
+test("ground view: the eye is 6 ft up, and a drag turns and tilts the look within limits", () => {
+  assert.ok(Math.abs(EYE_HEIGHT - 1.8288) < 1e-9);
+  assert.deepEqual(lookAfterDrag(0, 88, 100, 0), { bearing: -20, pitch: 88 });      // drag right: look left
+  assert.deepEqual(lookAfterDrag(170, 88, -100, 0), { bearing: -170, pitch: 88 });  // wraps past 180
+  assert.equal(lookAfterDrag(0, 88, 0, 1000).pitch, LOOK.maxPitch);
+  assert.equal(lookAfterDrag(0, 88, 0, -1000).pitch, LOOK.minPitch);
+});

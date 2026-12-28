@@ -315,3 +315,8 @@ details.terrain-more[open] { display: flex; flex-direction: column; gap: 6px; }
 /* 3D Terrain map button (view3d.js), under the zoom buttons */
 .maplibregl-ctrl-group button.fm-3d-button { font: 700 12px/1 var(--sans); letter-spacing: 0.02em; color: #333; }
 .maplibregl-ctrl-group button.fm-3d-button.active { background: var(--sig); color: var(--on-sig); }
+.maplibregl-ctrl-group button.fm-eye-button { color: #333; display: grid; place-items: center; }
+.maplibregl-ctrl-group button.fm-eye-button[hidden] { display: none; }
+.maplibregl-ctrl-group button.fm-eye-button.active { background: var(--sig); color: var(--on-sig); }
+.fm-ground-hint { position: absolute; z-index: 3; left: 50%; bottom: 36px; transform: translateX(-50%); max-width: min(560px, 90%);
+  padding: 8px 12px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); font-size: 13px; text-align: center; pointer-events: none; }

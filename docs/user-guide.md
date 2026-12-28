@@ -147,7 +147,12 @@ left it, and the first time on the regions that were built.
 It works with every tab: markers, routes and Terrain Analysis results lie on the raised ground. Right-drag (or drag
 with two fingers) to change the tilt and turn the map. Press **3D** again for a flat map, straight down.
 **Layers** › **3D Terrain** › **Exaggeration** sets how high the ground is drawn: 1.0x is true height (the default),
-up to 3.0x so gentle ground still shows. This browser keeps both choices. The
+up to 3.0x so gentle ground still shows. This browser keeps both choices.
+
+**Ground View:** while 3D is on, a second button (a standing person) shows under **3D**. Press it and tap the map: you
+stand there, 6 ft above the ground, looking the way the map faced. Drag, or use the arrow keys, to look around and up
+and down. Press the button again, or Esc, to go back to the map where you left it. It works with every tab, so you
+can stand on a Terrain Analysis observer point and see the ridges around it. The
 button shows only when the server has elevation data. Printed maps are always flat.
 
 **First Visit View:** the owner of the server can choose where someone who has not used the map in this browser yet is

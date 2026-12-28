@@ -178,6 +178,7 @@ const map = new maplibregl.Map({
   maxZoom: 19,
 });
 window.__printMap = map; // for debugging in the console
+let view3d = null;          // the 3D and Ground View buttons (view3d.js), once the elevation tiles are found
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
 // Browsers give a page the device's location only over https: on a plain http address the
 // button could never work, so it is left out.
@@ -206,7 +207,7 @@ map.addControl(new maplibregl.ScaleControl({ unit: "imperial" }), "bottom-left")
 // kept): after the map has stopped moving for half a second, and when the page is left.
 function watchView() {
   let timer = null;
-  const keep = () => { clearTimeout(timer); timer = null; const c = map.getCenter(); saveView(localStorage, { lng: c.lng, lat: c.lat, zoom: map.getZoom() }); };
+  const keep = () => { clearTimeout(timer); timer = null; if (view3d && view3d.busy) return; const c = map.getCenter(); saveView(localStorage, { lng: c.lng, lat: c.lat, zoom: map.getZoom() }); };
   map.on("moveend", () => { clearTimeout(timer); timer = setTimeout(keep, 500); });
   addEventListener("pagehide", () => { if (timer) keep(); });
 }
@@ -444,11 +445,11 @@ const terrainReady = initTerrain({
   onLayout: () => updateFootprint(),
 }).then((t) => { terrain = t; renderLayerPanel(); renderTerrainSwitch(); return t; });
 // The 3D Terrain button under the zoom buttons, when there are elevation tiles.
-let view3d = null;
 findElevation(TILES).then((src) => { if (src) { view3d = new View3dControl(src); map.addControl(view3d, "top-left"); renderLayerPanel(); } });
 
 map.on("click", (e) => {
   if (justDragged) { justDragged = false; return; }
+  if (view3d && view3d.onClick(e)) return;      // Ground View: choosing where to stand, or standing
   if (onPin(e) || (terrain && terrain.onClick(e))) return;
   if (mode === "marker") { addMarker(e.lngLat); return; }
   if (mode === "me") { placeMe(e.lngLat); return; }
