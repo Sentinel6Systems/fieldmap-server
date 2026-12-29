@@ -36,6 +36,8 @@ export function clampExaggeration(v) {
   return Math.round(Math.min(EXAGGERATION.max, Math.max(EXAGGERATION.min, n)) * 10) / 10;
 }
 const TILT = 60;
+/** 3D on: the map tilts to 85 degrees, 5 degrees below the horizon (flat maps stop at MapLibre's 60). */
+export const MAX_TILT_3D = 85;
 
 /** The parts of a map style that 3D adds: the DEM source, the terrain and the sky. */
 export function terrainStyle(src, origin = "", exaggeration = EXAGGERATION.default) {
@@ -88,8 +90,11 @@ export class View3dControl {
     let ex = EXAGGERATION.default;
     try { ex = clampExaggeration(localStorage.getItem(EX_KEY) ?? ex); } catch { /* no storage: the default */ }
     this.parts = terrainStyle(this.src, location.origin, ex);
+    this.flatMaxPitch = map.getMaxPitch();
     this.el = document.createElement("div");
-    this.el.className = "maplibregl-ctrl maplibregl-ctrl-group";
+    this.el.className = "maplibregl-ctrl fm-3d-wrap";
+    this.group = document.createElement("div");
+    this.group.className = "maplibregl-ctrl-group";
     this.btn = document.createElement("button");
     this.btn.type = "button";
     this.btn.className = "fm-3d-button";
@@ -100,7 +105,16 @@ export class View3dControl {
     this.eye.className = "fm-eye-button";
     this.eye.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="5" r="2.2" fill="currentColor"/><path d="M12 8v7M12 15l-3 6M12 15l3 6M8 11h8" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
     this.eye.onclick = () => (this.ground || this.picking ? this.leaveGround() : this.startPick());
-    this.el.append(this.btn, this.eye);
+    this.group.append(this.btn, this.eye);
+    // View Angle: a vertical slider beside the buttons while 3D is on. Bottom = straight down, top = toward the horizon
+    // (in Ground View past it, to look up). It follows the map when the tilt is changed another way.
+    this.tilt = document.createElement("input");
+    Object.assign(this.tilt, { type: "range", className: "fm-tilt", step: "1" });
+    this.tilt.setAttribute("aria-label", "View Angle");
+    this.tilt.oninput = () => this.setTilt(+this.tilt.value);
+    this.el.append(this.group, this.tilt);
+    this.onPitch = () => this.renderTilt();
+    map.on("pitch", this.onPitch);
     this.hint = document.createElement("div");
     this.hint.className = "fm-ground-hint";
     this.hint.hidden = true;
@@ -116,7 +130,26 @@ export class View3dControl {
     return this.el;
   }
 
-  onRemove() { this.leaveGround(); window.removeEventListener("keydown", this.onKey); this.map.off("style.load", this.onStyle); this.el.remove(); this.hint.remove(); }
+  onRemove() { this.leaveGround(); window.removeEventListener("keydown", this.onKey); this.map.off("style.load", this.onStyle); this.map.off("pitch", this.onPitch); this.el.remove(); this.hint.remove(); }
+
+  /** The View Angle slider: tilt the map, or in Ground View tilt the look. */
+  setTilt(v) {
+    if (this.ground) { this.ground.pitch = Math.min(LOOK.maxPitch, Math.max(LOOK.minPitch, v)); this.look(); }
+    else this.map.jumpTo({ pitch: v });
+    this.renderTilt();
+  }
+
+  renderTilt() {
+    const t = this.tilt;
+    t.hidden = !this.on;
+    if (!this.on) return;
+    const [min, max] = this.ground ? [LOOK.minPitch, LOOK.maxPitch] : [0, MAX_TILT_3D];
+    t.min = String(min); t.max = String(max);
+    const v = Math.round(this.ground ? this.ground.pitch : this.map.getPitch());
+    if (document.activeElement !== t || +t.value !== v) t.value = String(v);
+    const below = 90 - v;
+    t.title = `View Angle: ${below > 0 ? `${below}° below the horizon` : below < 0 ? `${-below}° above the horizon` : "level with the horizon"}`;
+  }
 
   /* ---------- Ground View: stand 6 ft above the ground at a tapped point and look around ---------- */
 
@@ -226,6 +259,7 @@ export class View3dControl {
     this.eye.title = this.ground ? "Ground View: on. Press to go back to the map" : this.picking ? "Ground View: tap the map where you want to stand" : "Ground View: stand 6 ft above the ground and look around";
     this.eye.setAttribute("aria-label", this.eye.title);
     this.eye.setAttribute("aria-pressed", String(active));
+    this.renderTilt();
   }
 
   get exaggeration() { return this.parts.terrain.exaggeration; }
@@ -250,11 +284,13 @@ export class View3dControl {
     try { localStorage.setItem(KEY, on ? "on" : "off"); } catch { /* lasts until the page is closed */ }
     const m = this.map;
     if (on) {
+      this.map.setMaxPitch(MAX_TILT_3D);
       this.apply();
       if (move && m.getPitch() < 10) m.easeTo({ pitch: TILT, duration: 600 });
     } else {
       this.leaveGround();
       m.setTerrain(null);
+      m.setMaxPitch(this.flatMaxPitch);
       if (move) m.easeTo({ pitch: 0, bearing: 0, duration: 600 });
     }
     this.btn.classList.toggle("active", on);
@@ -262,5 +298,6 @@ export class View3dControl {
     this.btn.setAttribute("aria-label", this.btn.title);
     this.btn.setAttribute("aria-pressed", String(on));
     this.renderEye();
+    this.renderTilt();
   }
 }

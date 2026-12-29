@@ -58,3 +58,10 @@ test("ground view opens the point labels a far zoom hides, and only those", () =
   assert.deepEqual(pointLayersToOpen(layers, 12.3), { "poi-minor": [14.5, 24], landmark: [13.5, 20] });
   assert.deepEqual(pointLayersToOpen(undefined, 12), {});
 });
+
+import { MAX_TILT_3D } from "../src/view3d.js";
+
+test("3D tilts to 5 degrees below the horizon; Ground View looks past it", () => {
+  assert.equal(MAX_TILT_3D, 85);
+  assert.ok(LOOK.maxPitch > 90 && LOOK.minPitch < 90);
+});

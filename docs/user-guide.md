@@ -146,6 +146,8 @@ left it, and the first time on the regions that were built.
 **3D Terrain:** the **3D** button under the zoom buttons raises the ground from the elevation data and tilts the map.
 It works with every tab: markers, routes and Terrain Analysis results lie on the raised ground. Right-drag (or drag
 with two fingers) to change the tilt and turn the map. Press **3D** again for a flat map, straight down.
+While 3D is on, the **View Angle** slider beside the buttons sets the tilt: at the bottom the map looks straight down,
+at the top 5° below the horizon (in Ground View it goes past the horizon, to look up).
 **Layers** › **3D Terrain** › **Exaggeration** sets how high the ground is drawn: 1.0x is true height (the default),
 up to 3.0x so gentle ground still shows. This browser keeps both choices.
 
