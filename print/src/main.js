@@ -445,7 +445,7 @@ const terrainReady = initTerrain({
   onLayout: () => updateFootprint(),
 }).then((t) => { terrain = t; renderLayerPanel(); renderTerrainSwitch(); return t; });
 // The 3D Terrain button under the zoom buttons, when there are elevation tiles.
-findElevation(TILES).then((src) => { if (src) { view3d = new View3dControl(src); map.addControl(view3d, "top-left"); renderLayerPanel(); } });
+findElevation(TILES).then((src) => { if (src) { view3d = new View3dControl(src); map.addControl(view3d, "top-left"); render3dPanel(); } });
 
 map.on("click", (e) => {
   if (justDragged) { justDragged = false; return; }
@@ -1591,6 +1591,26 @@ function toggle(text, checked, onchange, title) {
   box.onchange = () => onchange(box.checked);
   return l;
 }
+function render3dPanel() {
+  const box = $("terrain-3d-controls");
+  $("terrain-3d").hidden = !view3d;
+  box.innerHTML = "";
+  if (!view3d) return;
+  {
+    // 3D Terrain: how high the 3D button raises the ground. Changes at once while 3D is on.
+    const row = document.createElement("div"); row.className = "terrain-row terrain-range";
+    row.title = "How many times as high as they are the 3D button draws the heights. 1.0x is true height.";
+    const label = document.createElement("span"); label.textContent = "Exaggeration";
+    const range = document.createElement("input");
+    Object.assign(range, { type: "range", min: String(EXAGGERATION.min), max: String(EXAGGERATION.max), step: String(EXAGGERATION.step), value: String(view3d.exaggeration) });
+    range.setAttribute("aria-label", "3D Terrain Exaggeration");
+    const shown = document.createElement("span"); shown.textContent = `${view3d.exaggeration.toFixed(1)}x`;
+    range.oninput = () => { view3d.setExaggeration(range.value, false); shown.textContent = `${(+range.value).toFixed(1)}x`; };
+    range.onchange = () => view3d.setExaggeration(range.value);
+    row.append(label, range, shown);
+    box.appendChild(row);
+  }
+}
 function renderLayerPanel() {
   const box = $("layer-controls");
   box.innerHTML = "";
@@ -1614,21 +1634,6 @@ function renderLayerPanel() {
   }
   const h = document.createElement("h3"); h.textContent = "Grid"; box.appendChild(h);
   box.appendChild(toggle("MGRS Grid Lines", state.layers.grid !== false, (on) => { state.layers.grid = on; saveSettings(); drawGrid(); }, "On screen and in print. The grid numbers at the edges always print."));
-  if (view3d) {
-    // 3D Terrain: how high the 3D button raises the ground. Changes at once while 3D is on.
-    const h3 = document.createElement("h3"); h3.textContent = "3D Terrain"; box.appendChild(h3);
-    const row = document.createElement("div"); row.className = "terrain-row terrain-range";
-    row.title = "How many times as high as they are the 3D button draws the heights. 1.0x is true height.";
-    const label = document.createElement("span"); label.textContent = "Exaggeration";
-    const range = document.createElement("input");
-    Object.assign(range, { type: "range", min: String(EXAGGERATION.min), max: String(EXAGGERATION.max), step: String(EXAGGERATION.step), value: String(view3d.exaggeration) });
-    range.setAttribute("aria-label", "3D Terrain Exaggeration");
-    const shown = document.createElement("span"); shown.textContent = `${view3d.exaggeration.toFixed(1)}x`;
-    range.oninput = () => { view3d.setExaggeration(range.value, false); shown.textContent = `${(+range.value).toFixed(1)}x`; };
-    range.onchange = () => view3d.setExaggeration(range.value);
-    row.append(label, range, shown);
-    box.appendChild(row);
-  }
   const hidden = state.layers.off.filter((g) => have.has(g)).length;
   $("layers-summary").textContent = hidden ? `${hidden} hidden` : "";
 }
