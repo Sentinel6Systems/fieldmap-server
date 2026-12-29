@@ -44,3 +44,17 @@ test("ground view: the eye is 6 ft up, and a drag turns and tilts the look withi
   assert.equal(lookAfterDrag(0, 88, 0, 1000).pitch, LOOK.maxPitch);
   assert.equal(lookAfterDrag(0, 88, 0, -1000).pitch, LOOK.minPitch);
 });
+
+import { pointLayersToOpen } from "../src/view3d.js";
+
+test("ground view opens the point labels a far zoom hides, and only those", () => {
+  const layers = [
+    { id: "poi-minor", type: "symbol", minzoom: 14.5 },
+    { id: "peak", type: "symbol", minzoom: 10 },
+    { id: "river-name", type: "symbol", minzoom: 13, layout: { "symbol-placement": "line" } },
+    { id: "landmark", type: "symbol", minzoom: 13.5, maxzoom: 20, layout: { "symbol-placement": "point" } },
+    { id: "contours", type: "line", minzoom: 14 },
+  ];
+  assert.deepEqual(pointLayersToOpen(layers, 12.3), { "poi-minor": [14.5, 24], landmark: [13.5, 20] });
+  assert.deepEqual(pointLayersToOpen(undefined, 12), {});
+});

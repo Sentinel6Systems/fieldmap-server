@@ -9,6 +9,21 @@ export const DEM_SOURCE = "fm-dem3d";
 export const EYE_HEIGHT = 6 * 0.3048;
 /** Ground View: how far the view tilts, from looking down (0) past the horizon (90) to looking up. */
 export const LOOK = { minPitch: 20, maxPitch: 115, start: 88 };
+/** MapLibre's tile detail for a tilted map (its defaults), and Ground View's: no cut for the low angle, so the
+ *  detailed tiles with small points (camps, trailheads) load near the eye. */
+const LOD_DEFAULT = [9.314, 3];
+const LOD_GROUND = [4, 8];
+
+/** Point label layers that a zoom limit hides: { id: [minzoom, maxzoom] } to give back later. In Ground View the map's
+ *  one zoom comes from the far center, so close camps would be hidden; their minzoom is lifted while standing. */
+export function pointLayersToOpen(layers, zoom) {
+  const out = {};
+  for (const l of layers || []) {
+    if (l.type !== "symbol" || (l.layout?.["symbol-placement"] ?? "point") !== "point") continue;
+    if ((l.minzoom ?? 0) > zoom) out[l.id] = [l.minzoom ?? 0, l.maxzoom ?? 24];
+  }
+  return out;
+}
 const KEY = "fieldmap.print.view3d";
 const EX_KEY = "fieldmap.print.view3dExaggeration";
 /** Exaggeration: how many times as high as they are the heights are drawn (Layers > 3D Terrain). 1 = true heights. */
@@ -95,7 +110,7 @@ export class View3dControl {
     let saved = false;
     try { saved = localStorage.getItem(KEY) === "on"; } catch { /* no storage: flat */ }
     // A style change (another base map) drops the terrain: put it back.
-    this.onStyle = () => { if (this.on) this.apply(); };
+    this.onStyle = () => { if (this.on) this.apply(); if (this.ground) { this.opened = null; this.openPoints(); } };
     map.on("style.load", this.onStyle);
     if (map.isStyleLoaded()) this.set(saved, false); else map.once("load", () => this.set(saved, false));
     return this.el;
@@ -134,9 +149,11 @@ export class View3dControl {
     for (const k of ["dragPan", "dragRotate", "scrollZoom", "boxZoom", "doubleClickZoom", "touchZoomRotate", "touchPitch", "keyboard"]) m[k]?.disable();
     m.setMaxPitch(LOOK.maxPitch);
     m.setCenterClampedToGround(false);
+    m.setSourceTileLodParams?.(...LOD_GROUND);
     this.drag = (e) => this.onPointer(e);
     for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) m.getCanvas().addEventListener(t, this.drag);
     this.look();
+    this.openPoints();
     this.showHint("Ground View, 6 ft above the ground. Drag or use the arrow keys to look around. Esc or the button leaves.");
     this.renderEye();
   }
@@ -145,6 +162,21 @@ export class View3dControl {
   look() {
     const g = this.ground, alt = g.h * this.exaggeration + EYE_HEIGHT;
     this.map.jumpTo(this.map.calculateCameraOptionsFromCameraLngLatAltRotation([g.at.lng, g.at.lat], alt, g.bearing, g.pitch));
+  }
+
+  /** Show the point labels the far zoom would hide; closePoints() gives the limits back. */
+  openPoints() {
+    const m = this.map;
+    this.closePoints();
+    // Every limited point layer, not just those above the zoom now: looking up lowers the zoom further.
+    this.opened = pointLayersToOpen(m.getStyle()?.layers, 0);
+    for (const [id, [, max]] of Object.entries(this.opened)) m.setLayerZoomRange(id, 0, max);
+  }
+
+  closePoints() {
+    const m = this.map;
+    for (const [id, [min, max]] of Object.entries(this.opened || {})) if (m.getLayer(id)) m.setLayerZoomRange(id, min, max);
+    this.opened = null;
   }
 
   onPointer(e) {
@@ -174,6 +206,8 @@ export class View3dControl {
       for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) m.getCanvas().removeEventListener(t, this.drag);
       for (const k of ["dragPan", "dragRotate", "scrollZoom", "boxZoom", "doubleClickZoom", "touchZoomRotate", "touchPitch", "keyboard"]) m[k]?.enable();
       const b = this.before;
+      this.closePoints();
+      m.setSourceTileLodParams?.(...LOD_DEFAULT);
       m.setCenterClampedToGround(b.clamped);
       m.jumpTo({ center: b.center, zoom: b.zoom, bearing: b.bearing, pitch: Math.min(b.pitch, b.maxPitch) });
       m.setMaxPitch(b.maxPitch);

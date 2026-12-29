@@ -152,7 +152,10 @@ up to 3.0x so gentle ground still shows. This browser keeps both choices.
 **Ground View:** while 3D is on, a second button (a standing person) shows under **3D**. Press it and tap the map: you
 stand there, 6 ft above the ground, looking the way the map faced. Drag, or use the arrow keys, to look around and up
 and down. Press the button again, or Esc, to go back to the map where you left it. It works with every tab, so you
-can stand on a Terrain Analysis observer point and see the ridges around it. The
+can stand on a Terrain Analysis observer point and see the ridges around it. Close points such as camps and trailheads
+show in Ground View too (the flat map shows them only when zoomed in). Near ground looks soft: the map is drawn onto the
+ground in pieces whose detail the map engine lowers for ground seen at a low angle, and the shape is as fine as the
+elevation data (about 10 m with USGS data). The
 button shows only when the server has elevation data. Printed maps are always flat.
 
 **First Visit View:** the owner of the server can choose where someone who has not used the map in this browser yet is
