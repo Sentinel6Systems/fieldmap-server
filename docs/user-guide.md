@@ -322,6 +322,11 @@ follows one, as drawn. Press **Legs** to open the list.
 out again from the new start (a one-way road can make the way back different). A shared route is reversed on all
 devices.
 
+**Export a route as GPX:** press **Export GPX** in its row. The browser saves `<route name>.gpx` with one track that
+follows the line drawn on the map (along roads and trails, and the straight parts where no way was found or the route
+leaves the road), and the route's points as waypoints. GPS units, ATAK and most map apps open it. Wait until the route
+has been worked out; a straight leg stays straight in the file.
+
 **Edit a route:** press **Edit Route** in its row.
 
 - **Move a point:** drag it. A dashed line follows the pointer; the route is worked out again when you let go.

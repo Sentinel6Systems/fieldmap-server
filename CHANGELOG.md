@@ -2,6 +2,8 @@
 
 ## Since v1.0.0
 
+- **Export a route as GPX.** Export GPX in a route's row saves one GPX 1.1 track along the drawn line (routed legs, straight
+  legs, off-road ends) with the route's points as waypoints.
 - **Ground View.** While 3D is on, a button under 3D: tap the map to stand there 6 ft above the ground (height from the
   finest elevation tiles) and look around by dragging or with the arrow keys; the button or Esc goes back to the map.
   A vertical View Angle slider beside the 3D buttons sets the tilt (straight down to 5 degrees below the horizon;

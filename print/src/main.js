@@ -15,6 +15,7 @@ import { SECTIONS, OWN_CONTROLS, DEFAULTS as LAYER_DEFAULTS, applyLayers, groups
 import { initTerrain, TERRAIN_SOURCES } from "./terrain/panel.js";
 import { findElevation } from "./terrain/client.js";
 import { View3dControl, DEM_SOURCE, EXAGGERATION } from "./view3d.js";
+import { routeGpx, gpxFileName } from "./gpx.js";
 import { initWmmNotice } from "./wmm.js";
 import { startLive, browserUid, conversations, partnerOf, ageText, statusText, cleanText, MAX_NAME, BASE } from "./live.js";
 import { initPtt } from "./ptt.js";
@@ -1328,7 +1329,8 @@ function itemRow(kind, it) {
     buttons.className = "route-actions";
     const being = !!(editing && editing.id === it.id);
     const button = (text, onclick) => Object.assign(document.createElement("button"), { type: "button", className: "secondary compact", textContent: text, disabled: being, onclick });
-    buttons.append(button(being ? "Editing…" : "Edit Route", () => editRoute(it.id)), button("Reverse Route", () => reverseRoute(it)));
+    buttons.append(button(being ? "Editing…" : "Edit Route", () => editRoute(it.id)), button("Reverse Route", () => reverseRoute(it)),
+      button("Export GPX", () => exportRouteGpx(it)));
     row.appendChild(buttons);
   }
   if (groups.some((g) => g.name)) row.appendChild(groupEditor(kind, it));
@@ -1469,6 +1471,19 @@ function exportItems(items, group = null, title = group) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
   fileHint(`Exported ${countText(m.length, a.length, s.length, r.length)} to ${link.download}.`);
+}
+/** One route as a GPX track (src/gpx.js), for GPS units and other map apps. */
+function exportRouteGpx(route) {
+  if (route.points.length < 2) { fileHint("A route needs at least two points to export."); return; }
+  const stats = routeStats(route, router);
+  if (stats.pendingLegs) { fileHint("The route is still being worked out. Try again in a moment."); return; }
+  const url = URL.createObjectURL(new Blob([routeGpx(route, router)], { type: "application/gpx+xml" }));
+  const link = Object.assign(document.createElement("a"), { href: url, download: gpxFileName(route) });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  fileHint(`Exported ${route.label || "the route"} to ${link.download}${stats.straightLegs ? ` (${stats.straightLegs} leg${stats.straightLegs > 1 ? "s" : ""} straight: no way found)` : ""}.`);
 }
 $("load-drawings").onclick = () => $("load-file").click();
 $("load-file").onchange = async (e) => {
