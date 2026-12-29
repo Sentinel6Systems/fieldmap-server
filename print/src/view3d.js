@@ -91,10 +91,8 @@ export class View3dControl {
     try { ex = clampExaggeration(localStorage.getItem(EX_KEY) ?? ex); } catch { /* no storage: the default */ }
     this.parts = terrainStyle(this.src, location.origin, ex);
     this.flatMaxPitch = map.getMaxPitch();
-    this.el = document.createElement("div");
-    this.el.className = "maplibregl-ctrl fm-3d-wrap";
-    this.group = document.createElement("div");
-    this.group.className = "maplibregl-ctrl-group";
+    this.el = this.group = document.createElement("div");
+    this.el.className = "maplibregl-ctrl maplibregl-ctrl-group";
     this.btn = document.createElement("button");
     this.btn.type = "button";
     this.btn.className = "fm-3d-button";
@@ -112,9 +110,11 @@ export class View3dControl {
     Object.assign(this.tilt, { type: "range", className: "fm-tilt", step: "1" });
     this.tilt.setAttribute("aria-label", "View Angle");
     this.tilt.oninput = () => this.setTilt(+this.tilt.value);
-    this.el.append(this.group, this.tilt);
+    // It stands beside the whole button column, from the top of the zoom buttons to the bottom of Ground View.
+    map.getContainer().append(this.tilt);
     this.onPitch = () => this.renderTilt();
     map.on("pitch", this.onPitch);
+    map.on("resize", this.onPitch);
     this.hint = document.createElement("div");
     this.hint.className = "fm-ground-hint";
     this.hint.hidden = true;
@@ -130,7 +130,7 @@ export class View3dControl {
     return this.el;
   }
 
-  onRemove() { this.leaveGround(); window.removeEventListener("keydown", this.onKey); this.map.off("style.load", this.onStyle); this.map.off("pitch", this.onPitch); this.el.remove(); this.hint.remove(); }
+  onRemove() { this.leaveGround(); window.removeEventListener("keydown", this.onKey); this.map.off("style.load", this.onStyle); this.map.off("pitch", this.onPitch); this.map.off("resize", this.onPitch); this.el.remove(); this.tilt.remove(); this.hint.remove(); }
 
   /** The View Angle slider: tilt the map, or in Ground View tilt the look. */
   setTilt(v) {
@@ -143,12 +143,22 @@ export class View3dControl {
     const t = this.tilt;
     t.hidden = !this.on;
     if (!this.on) return;
+    this.placeTilt();
     const [min, max] = this.ground ? [LOOK.minPitch, LOOK.maxPitch] : [0, MAX_TILT_3D];
     t.min = String(min); t.max = String(max);
     const v = Math.round(this.ground ? this.ground.pitch : this.map.getPitch());
     if (document.activeElement !== t || +t.value !== v) t.value = String(v);
     const below = 90 - v;
     t.title = `View Angle: ${below > 0 ? `${below}° below the horizon` : below < 0 ? `${-below}° above the horizon` : "level with the horizon"}`;
+  }
+
+  /** Line the slider up with the button column: top of the first button group (zoom) to the bottom of this one. */
+  placeTilt() {
+    const box = this.map.getContainer().getBoundingClientRect();
+    const first = this.group.parentElement?.querySelector(".maplibregl-ctrl-group") || this.group;
+    const top = first.getBoundingClientRect(), mine = this.group.getBoundingClientRect();
+    if (!mine.height) return;     // not laid out yet
+    Object.assign(this.tilt.style, { left: `${mine.right - box.left + 6}px`, top: `${top.top - box.top}px`, height: `${mine.bottom - top.top}px` });
   }
 
   /* ---------- Ground View: stand 6 ft above the ground at a tapped point and look around ---------- */

@@ -321,8 +321,6 @@ details.terrain-more[open] { display: flex; flex-direction: column; gap: 6px; }
 .fm-ground-hint { position: absolute; z-index: 3; left: 50%; bottom: 36px; transform: translateX(-50%); max-width: min(560px, 90%);
   padding: 8px 12px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); font-size: 13px; text-align: center; pointer-events: none; }
 /* View Angle slider beside the 3D buttons: top = toward the horizon, bottom = straight down */
-.maplibregl-ctrl.fm-3d-wrap { display: flex; align-items: flex-start; gap: 6px; background: none; box-shadow: none; }
-.fm-3d-wrap > .maplibregl-ctrl-group { margin: 0; }
-input.fm-tilt { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 120px; margin: 4px 0 0; padding: 0;
+input.fm-tilt { position: absolute; z-index: 2; writing-mode: vertical-lr; direction: rtl; width: 22px; margin: 0; padding: 0;
   accent-color: var(--sig); cursor: ns-resize; }
 input.fm-tilt[hidden] { display: none; }
