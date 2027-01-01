@@ -11,7 +11,7 @@ import { arrowInfo as arrowInfoFor } from "./features.js";
 import { PALETTE, swatchRow } from "./palette.js";
 import { toGeoJSON, fromGeoJSON, fileName } from "./drawings.js";
 import { UNITS, defaultUnit, unitMetres, shapeRing, shapeCenter, shapeSummary, shapeLegs, shapeInsideText, fmtLength, SHAPE_NAMES } from "./shapes.js";
-import { SECTIONS, OWN_CONTROLS, DEFAULTS as LAYER_DEFAULTS, applyLayers, groupsOf } from "./layers.js";
+import { SECTIONS, OWN_CONTROLS, DEFAULTS as LAYER_DEFAULTS, applyLayers, groupsOf, allLayersOn } from "./layers.js";
 import { initTerrain, TERRAIN_SOURCES } from "./terrain/panel.js";
 import { findElevation } from "./terrain/client.js";
 import { View3dControl, DEM_SOURCE, EXAGGERATION } from "./view3d.js";
@@ -20,6 +20,7 @@ import { initWmmNotice } from "./wmm.js";
 import { startLive, browserUid, conversations, partnerOf, ageText, statusText, cleanText, MAX_NAME, BASE } from "./live.js";
 import { initPtt } from "./ptt.js";
 import { chooseStart, fitFirstVisit, loadView, saveView } from "./startview.js";
+import { outlinesFC, imageryBox, imageryList } from "./imagery.js";
 import { sharedFC, peopleFC, describe, kindText, cardOf, rangeCards, fmtRange, CARD_COLOR, personImage, PERSON_COLORS, itemFromFeature, featureFromItem, itemKey, ROUTE_TYPES_LIST, ROUTE_OPTIONS, DIFFICULTY, ALTERNATIVES, cleanOptions, SPEEDS, MAX_ROUTE_POINTS, shareableShape, chevronImage, CHEVRON, arrowHead } from "./shared.js";
 import { createRouter, routesFC, routeLegs, routeStats, durationText, ROAD_CLASSES } from "./routing.js";
 
@@ -176,9 +177,11 @@ const map = new maplibregl.Map({
   zoom: start.zoom,
   hash: true,
   attributionControl: false,
-  maxZoom: 19,
+  maxZoom: 21,   // the deepest aerial imagery (IMAGERY_MAX_ZOOM); the vector layers are enlarged from 14
 });
 window.__printMap = map; // for debugging in the console
+let imagery = [];           // the imported orthophotos (imagery.js), from the Map Builder's answer in loadMapData()
+const IMAGERY_LAYERS = ["imagery-outline-casing", "imagery-outline-line", "imagery-outline-name"];
 let view3d = null;          // the 3D and Ground View buttons (view3d.js), once the elevation tiles are found
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
 // Browsers give a page the device's location only over https: on a plain http address the
@@ -272,6 +275,16 @@ map.on("load", () => {
     layout: { "text-field": ["get", "label"], "text-font": pickFont(), "text-size": 15, "text-allow-overlap": false },   // where zones meet: one name shows
     paint: { "text-color": "#1f5fbf", "text-halo-color": "#fff", "text-halo-width": 2.5 } });
   map.on("moveend", drawGrid);
+
+  // The outline of each imported orthophoto (imagery.js): a bright line on a dark one, so that it reads on a photo and on a map.
+  map.addSource("imagery-outlines", { type: "geojson", data: emptyFC() });   // "imagery" is the photo layer's own source in the Aerial style
+  map.addLayer({ id: "imagery-outline-casing", type: "line", source: "imagery-outlines",
+    layout: { "line-join": "round" }, paint: { "line-color": "#111", "line-width": 4.5, "line-opacity": 0.75 } });
+  map.addLayer({ id: "imagery-outline-line", type: "line", source: "imagery-outlines",
+    layout: { "line-join": "round" }, paint: { "line-color": "#ffd60a", "line-width": 2 } });
+  map.addLayer({ id: "imagery-outline-name", type: "symbol", source: "imagery-outlines",
+    layout: { "text-field": ["get", "name"], "text-font": pickFont(), "text-size": 13, "text-max-width": 12 },
+    paint: { "text-color": "#ffd60a", "text-halo-color": "#111", "text-halo-width": 1.6 } });
 
   map.addSource("footprint", { type: "geojson", data: emptyFC() });
   map.addLayer({ id: "footprint-fill", type: "fill", source: "footprint", paint: { "fill-color": "#2d8cf0", "fill-opacity": 0.12 } });
@@ -427,6 +440,7 @@ map.on("load", () => {
   drawRoutes();
   showSheet();
   drawLive();
+  drawImagery();
   drawMe();
   terrainReady.then((t) => t.addLayers());
 
@@ -1559,7 +1573,7 @@ renderNewColor();
 
 scaleSel.onchange = () => { state.scale = +scaleSel.value; saveSettings(); updateFootprint(); };
 // Switch the map style in place: the sheet outline, markers and arrows are carried over.
-const OWN_SOURCES = ["grid", "footprint", "shapes", "arrows", "routes", "markers", "live", "people", "me", "temp", DEM_SOURCE, ...TERRAIN_SOURCES];
+const OWN_SOURCES = ["grid", "imagery-outlines", "footprint", "shapes", "arrows", "routes", "markers", "live", "people", "me", "temp", DEM_SOURCE, ...TERRAIN_SOURCES];
 function redraw(diff = true) {
   map.setStyle(drawnStyle(), {
     diff,
@@ -1652,18 +1666,22 @@ function renderLayerPanel() {
   const hidden = state.layers.off.filter((g) => have.has(g)).length;
   $("layers-summary").textContent = hidden ? `${hidden} hidden` : "";
 }
-$("layers-reset").onclick = () => { state.layers = { ...LAYER_DEFAULTS }; saveSettings(); redraw(); renderLayerPanel(); renderLiveSwitches(); renderRouteSwitches(); drawRoutes(); renderTerrainSwitch(); drawLive(); drawGrid(); if (terrain) terrain.refresh(); };
+$("layers-reset").onclick = () => { state.layers = allLayersOn(state.layers); saveSettings(); redraw(); renderLayerPanel(); renderLiveSwitches(); renderRouteSwitches(); drawRoutes(); renderImagerySwitches(); drawImagery(); renderTerrainSwitch(); drawLive(); drawGrid(); if (terrain) terrain.refresh(); };
 /* ---------- Map Data ---------- */
 // Where the installed maps come from, what area they cover and what detail they hold: one entry for each
 // installed layer, from the Map Builder's reading of the files (GET /mapadmin/api/mapdata, open like the
-// map). Without the Map Builder there is no such answer, and no section.
+// map). Without the Map Builder there is no such answer, and no section. The same answer lists the imported
+// orthophotos (Aerial Imagery, below). A request that got no answer changes nothing: the page keeps what it has.
 async function loadMapData() {
-  let layers = [];
+  let data = null;
   try {
     const r = await fetch("/mapadmin/api/mapdata", { cache: "no-store" });
-    const data = r.ok ? await r.json() : null;
-    if (data && Array.isArray(data.layers)) layers = data.layers;
+    data = r.ok ? await r.json() : null;
   } catch { /* no Map Builder, or no connection */ }
+  if (!data || typeof data !== "object") return;
+  const layers = Array.isArray(data.layers) ? data.layers : [];
+  imagery = imageryList(data, imagery);
+  drawImagery();
   $("map-data").hidden = !layers.length;
   $("map-data-summary").textContent = layers.length ? `${layers.length} layer${layers.length === 1 ? "" : "s"}` : "";
   const text = (tag, className, value) => Object.assign(document.createElement(tag), { className, textContent: value });
@@ -1689,6 +1707,30 @@ async function loadMapData() {
 }
 $("map-data").addEventListener("toggle", () => { if ($("map-data").open) loadMapData(); });
 loadMapData();
+
+/* ---------- Aerial Imagery ---------- */
+// The imported orthophotos: a switch for their outlines and a button that shows them all. The photos themselves
+// are the Aerial map style. The section is there only when the server has orthophotos; the list is read again
+// each time the Layers tab is opened, so a new import shows without a reload.
+function drawImagery() {
+  const box = imageryBox(imagery);
+  $("imagery-layers").hidden = !box;
+  if (!map.getSource("imagery-outlines")) return;
+  try {
+    map.getSource("imagery-outlines").setData(outlinesFC(imagery));
+    for (const id of IMAGERY_LAYERS) map.setLayoutProperty(id, "visibility", state.layers.imageryOutlines === true ? "visible" : "none");
+  } catch { map.once("idle", drawImagery); }   // a new map style is still loading: drawn when it is there
+}
+function renderImagerySwitches() {
+  $("imagery-switches").replaceChildren(
+    toggle("Imagery Outlines", state.layers.imageryOutlines === true, (on) => { state.layers.imageryOutlines = on; saveSettings(); drawImagery(); },
+      "The outline of each imported orthophoto. On screen only."),
+  );
+}
+$("imagery-go").onclick = () => {
+  const box = imageryBox(imagery);
+  if (box) map.fitBounds([[box[0], box[1]], [box[2], box[3]]], { padding: panelPadding(), duration: 400 });
+};
 
 /** The Analysis Overlay switch, at the top of the Terrain Analysis view. */
 function renderTerrainSwitch() {
@@ -1725,6 +1767,7 @@ function showTab(name) {
   document.body.classList.remove("panel-collapsed");
   showSheet(was !== "print" && name === "print");
   if (name === "terrain" && terrain) terrain.onShow();
+  if (name === "layers" && was !== "layers") loadMapData();      // a new orthophoto shows without a reload
 }
 for (const b of TABS) b.onclick = () => showTab(b.dataset.tab);
 
@@ -2239,6 +2282,7 @@ function onLive(l) {
 }
 renderLiveSwitches();
 renderRouteSwitches();
+renderImagerySwitches();
 showTab(tab);
 if (view === "comms") { view = "map"; showView("comms"); }
 $("add-me").hidden = true;            // until the server says location sharing is enabled

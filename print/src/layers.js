@@ -1,4 +1,4 @@
-// Layer switches for the print styles. Every layer of topo-print and topo-usgs carries
+// Layer switches for the print styles. Every layer of topo-print, topo-usgs and aerial carries
 // metadata["fieldmap:group"]; the panel switches whole groups on and off, and three
 // controls change how the map is drawn: ink, hillshade and contours. applyLayers() turns
 // a style JSON plus these settings into the style that is drawn on screen and on paper.
@@ -8,6 +8,7 @@ const GROUP = "fieldmap:group";
 // Panel sections, in order. Groups a style does not have are hidden.
 // hillshade and contours have their own three-way controls, base is never switched off.
 export const SECTIONS = [
+  ["Imagery", [["imagery", "Orthophotos"]]],
   ["Terrain", [["peaks", "Peaks & Spot Heights"], ["terrain-names", "Terrain Names"]]],
   ["Cover", [["woodland", "Woodland"], ["ground", "Wetland, Sand, Rock, Ice"], ["landuse", "Built-up & Land Use"], ["parks", "Parks & Protected Land"], ["public-land", "Public Land Access (PAD-US)"]]],
   ["Water", [["water", "Water"], ["seasonal-water", "Seasonal Water"], ["flow-arrows", "Flow Arrows"], ["springs", "Springs & Waterfalls"], ["water-names", "Water Names"], ["flood", "Flood Zones (FEMA)"]]],
@@ -17,7 +18,13 @@ export const SECTIONS = [
 ];
 export const OWN_CONTROLS = new Set(["base", "hillshade", "contours"]);
 
-export const DEFAULTS = { ink: "colour", hillshade: "sharp", contours: "all", grid: true, terrain: true, legLabels: true, off: [] };
+export const DEFAULTS = { ink: "colour", hillshade: "sharp", contours: "all", grid: true, terrain: true, legLabels: true, imageryOutlines: false, off: [] };
+
+/** The settings after "Show All Layers": every map feature on again. The Imagery Outlines switch is not a map
+ *  feature and has its own section: it stays as the person set it. */
+export function allLayersOn(now) {
+  return { ...DEFAULTS, imageryOutlines: now.imageryOutlines === true };
+}
 
 /** The set of groups present in a style. */
 export function groupsOf(style) {

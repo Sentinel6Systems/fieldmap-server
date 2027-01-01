@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Tests for tools/admin-server.py: Pi mode, the RAM check, the free-space reserve and the services a
-build stops, Free Up Storage. Run: python3 -m unittest tools/test_admin_server.py"""
+build stops, Free Up Storage, Software Update, Aerial Imagery. Run: python3 -m unittest tools/test_admin_server.py"""
 import importlib.util
 import io
 import json
 import os
 import subprocess
+import sqlite3
+import sys
 import tempfile
 import threading
 import time
@@ -691,6 +693,1032 @@ class SoftwareUpdateTest(AdminServerBase):
             self.assertIn(argv[0], ("git", "systemctl", "ps", "pgrep"), argv)
             self.assertFalse({"fetch", "merge", "pull", "checkout", "reset"} & set(argv), argv)
             self.assertFalse(any("install" in a for a in argv), argv)
+
+
+class ImageryTest(AdminServerBase):
+    """Aerial Imagery in the Map Builder: the upload in parts, the list, the jobs and what they may not
+    run beside, and the outlines the map gets."""
+
+    ORIGIN = "http://maps.example"
+
+    def setUp(self):
+        super().setUp()
+        self.incoming = os.path.join(self.data, "imagery", "incoming")
+        self.disk(500)
+
+    def disk(self, free_gb):
+        usage = mock.Mock(free=int(free_gb * 1024 ** 3), total=1000 * 1024 ** 3)
+        patcher = mock.patch.object(self.m.shutil, "disk_usage", return_value=usage)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def put(self, rel, size=10, age=60):
+        path = os.path.join(self.data, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.truncate(size)
+        os.utime(path, (time.time() - age,) * 2)
+        return path
+
+    def post(self, path, body=None):
+        body = json.dumps(body or {}).encode()
+        h = self.m.Handler.__new__(self.m.Handler)
+        h.path, h.rfile = path, io.BytesIO(body)
+        h.headers = {"Content-Type": "application/json", "Content-Length": str(len(body))}
+        sent = []
+        h.send = lambda code, data, *a, **k: sent.append((code, data))
+        h.do_POST()
+        return sent[0]
+
+    def send_part(self, name, offset, total, data, length=None, origin=ORIGIN, host="maps.example", token=None, rfile=None):
+        h = self.m.Handler.__new__(self.m.Handler)
+        h.path, h.rfile = f"/api/imagery/upload/{name}?offset={offset}&total={total}", rfile or io.BytesIO(data)
+        h.headers = {"Host": host}
+        if token:
+            h.headers["X-Upload-Token"] = token
+        if length != "":
+            h.headers["Content-Length"] = str(len(data) if length is None else length)
+        if origin:
+            h.headers["Origin"] = origin
+        sent = []
+        h.send = lambda code, data, *a, **k: sent.append((code, data))
+        h.do_PUT()
+        self.unread = len(data) - h.rfile.tell()
+        self.closed = getattr(h, "close_connection", False)
+        return sent[0]
+
+    def first_part(self, name, total, data):
+        """The part that starts an upload: the token the server made for it."""
+        code, answer = self.send_part(name, 0, total, data)
+        self.assertEqual((200, len(data)), (code, answer.get("offset")), answer)
+        return answer["token"]
+
+    def flight(self, ident, name, date, imported):
+        return {"id": ident, "name": name, "date": date, "imported": imported, "bounds": [-75.01, 40.0, -75.0, 40.01],
+                "outline": {"type": "Polygon", "coordinates": [[[-75.01, 40.0], [-75.0, 40.0], [-75.0, 40.01], [-75.01, 40.0]]]},
+                "minzoom": 14, "maxzoom": 20, "pixel_cm": 5.0, "area_m2": 1000.0, "tiles": 10, "bytes": 1000,
+                "file": "north_field.tif", "file_bytes": 5000}
+
+    def index(self, *items):
+        os.makedirs(os.path.join(self.data, "imagery"), exist_ok=True)
+        with open(self.m.IMAGERY_INDEX, "w") as f:
+            json.dump({"version": 1, "items": list(items)}, f)
+
+    def layer(self, *items):
+        """imagery.mbtiles as tools/imagery.py leaves it: it says which orthophotos it was made from."""
+        import sqlite3
+        if os.path.exists(self.m.IMAGERY_LAYER):
+            os.remove(self.m.IMAGERY_LAYER)
+        db = sqlite3.connect(self.m.IMAGERY_LAYER)
+        db.execute("CREATE TABLE metadata (name TEXT, value TEXT)")
+        db.execute("INSERT INTO metadata VALUES ('fieldmap_items', ?)", (json.dumps([[i["id"], i["date"], i["imported"]] for i in items]),))
+        db.commit()
+        db.close()
+
+    def running(self, **job):
+        """An imagery job that runs: its record names this test's own process, which is not a job's."""
+        record = {"state": "running", "pid": os.getpid(), "started": 1, "action": "import", "label": "North",
+                  "request": {"file": "north.tif", "name": "North", "date": ""}, **job}
+        self.m.write_json(self.m.IMAGERY_JOB, record)
+        patcher = mock.patch.object(self.m, "is_build_process", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    A, B = "0123456789ab", "ba9876543210"
+
+    # ---------- the upload ----------
+
+    def test_an_upload_arrives_in_parts_and_carries_on_after_a_break(self):
+        data = bytes(range(256)) * 40                                  # 10,240 bytes, in parts of 4,000
+        self.assertEqual({"offset": 0, "done": False, "other": False}, self.m.upload_state("north.tif"))
+        code, answer = self.send_part("north.tif", 0, len(data), data[:4000])
+        token = answer.pop("token")
+        self.assertEqual((200, {"ok": True, "offset": 4000}), (code, answer))
+        self.assertGreaterEqual(len(token), 20)
+        self.assertEqual([{"file": "north.tif", "bytes": 4000}], self.m.imagery_status()["uploads"])
+        self.assertEqual([], self.m.imagery_status()["incoming"], "not ready before its last part")
+        # The page lost an answer and does not know where the server is: it is told.
+        part = lambda offset, end=None: self.send_part("north.tif", offset, len(data), data[offset:end], token=token)
+        self.assertEqual((409, {"offset": 4000}), part(0, 4000))
+        self.assertEqual((409, {"offset": 4000}), part(8000))
+        self.assertEqual(4000, os.path.getsize(os.path.join(self.incoming, "north.tif.part")), "a refused part adds nothing")
+        self.assertEqual({"offset": 4000, "done": False, "other": False}, self.m.upload_state("north.tif", token))
+        self.assertEqual((200, {"ok": True, "offset": 8000}), part(4000, 8000), "only the first answer has the token")
+        self.assertEqual((200, {"ok": True, "offset": len(data), "done": True}), part(8000))
+        with open(os.path.join(self.incoming, "north.tif"), "rb") as f:
+            self.assertEqual(data, f.read())
+        self.assertEqual(["north.tif"], os.listdir(self.incoming), "nothing is kept of the upload beside its file")
+        self.assertEqual({"offset": 0, "done": True, "other": False}, self.m.upload_state("north.tif", token))
+        self.assertEqual({"offset": 0, "done": True, "other": True}, self.m.upload_state("north.tif"), "a file of this name, to another page")
+        ready = self.m.imagery_status()["incoming"]
+        self.assertEqual([("north.tif", len(data), True)], [(r["file"], r["bytes"], r["name_ok"]) for r in ready],
+                         "a finished upload is ready at once")
+        code, answer = self.send_part("north.tif", 0, len(data), data[:4000])
+        self.assertEqual(400, code)
+        self.assertIn("already has a file with this name (north.tif). Import it or delete it under Ready to Import", answer["error"])
+
+    # One upload is one sender's: the token the first part got, and the size it gave.
+    def test_an_upload_is_not_carried_on_by_another_sender(self):
+        mine, theirs = b"a" * 9000, b"b" * 9000
+        token = self.first_part("north.tif", 9000, mine[:3000])
+        part = os.path.join(self.incoming, "north.tif.part")
+        with open(part + ".json") as f:
+            self.assertEqual({"token": token, "total": 9000}, json.load(f), "kept beside the part: a restart of the service keeps it")
+        refused = (409, {"error": self.m.NOT_THIS_UPLOAD, "other": True})
+        # Another page with a file of the same name: its first part, a part at the right place, its own token.
+        for offset, total, tok in ((0, 9000, None), (3000, 9000, None), (3000, 9000, "x" * 22), (3000, 9000, token[:-1]),
+                                   (3000, 9001, token), (3000, 20 * 1024 ** 3, token), (6000, 9000, None)):
+            self.assertEqual(refused, self.send_part("north.tif", offset, total, theirs[:3000], token=tok), (offset, total, tok))
+            self.assertEqual(0, self.unread, "read to its end, and dropped")
+        self.assertNotIn("offset", refused[1], "not the answer that says: carry on from here")
+        self.assertEqual(3000, os.path.getsize(part))
+        self.assertEqual({"offset": 3000, "done": False, "other": True}, self.m.upload_state("north.tif"))
+        self.assertEqual({"offset": 3000, "done": False, "other": True}, self.m.upload_state("north.tif", "x" * 22))
+        self.assertEqual({"offset": 3000, "done": False, "other": False}, self.m.upload_state("north.tif", token))
+        # The other page does not delete it while it arrives; its own page does (Cancel Upload), and anyone once it has stopped.
+        code, answer = self.post("/api/imagery/discard", {"file": "north.tif.part"})
+        self.assertEqual(400, code)
+        self.assertIn("in progress from another page", answer["error"])
+        self.assertEqual(400, self.post("/api/imagery/discard", {"file": "north.tif.part", "token": ["x"]})[0])
+        self.assertEqual(200, self.send_part("north.tif", 3000, 9000, mine[3000:6000], token=token)[0])
+        self.assertEqual((200, {"ok": True}), self.post("/api/imagery/discard", {"file": "north.tif.part", "token": token}))
+        self.assertEqual([], os.listdir(self.incoming))
+        # Its sender is told that it is gone, also after another upload of the name has started.
+        self.assertEqual(refused, self.send_part("north.tif", 6000, 9000, mine[6000:], token=token))
+        other = self.first_part("north.tif", 9000, theirs[:3000])
+        self.assertNotEqual(token, other)
+        self.assertEqual(refused, self.send_part("north.tif", 3000, 9000, mine[3000:6000], token=token))
+        for offset in (3000, 6000):
+            self.assertEqual(200, self.send_part("north.tif", offset, 9000, theirs[offset:offset + 3000], token=other)[0])
+        with open(os.path.join(self.incoming, "north.tif"), "rb") as f:
+            self.assertEqual(theirs, f.read(), "one sender's bytes only")
+        # An upload that has stopped for a minute is anyone's to delete.
+        self.first_part("south.tif", 9000, mine[:3000])
+        os.utime(os.path.join(self.incoming, "south.tif.part"), (time.time() - 61,) * 2)
+        self.assertEqual((200, {"ok": True}), self.post("/api/imagery/discard", {"file": "south.tif.part"}))
+        self.assertEqual(["north.tif"], os.listdir(self.incoming))
+
+    def test_a_part_with_nothing_kept_of_it_starts_the_upload_again(self):
+        # The first part broke: the part is empty, and the token was never given out.
+        self.assertEqual(400, self.send_part("north.tif", 0, 100, b"a" * 10, length=40)[0])
+        self.assertEqual(0, os.path.getsize(os.path.join(self.incoming, "north.tif.part")))
+        self.assertEqual({"offset": 0, "done": False, "other": False}, self.m.upload_state("north.tif"))
+        self.assertEqual((200, {"ok": True}), self.post("/api/imagery/discard", {"file": "north.tif.part"}), "Cancel Upload, with no token yet")
+        self.assertEqual([], os.listdir(self.incoming))
+        token = self.first_part("north.tif", 100, b"a" * 40)
+        self.assertEqual((200, {"ok": True, "offset": 100, "done": True}), self.send_part("north.tif", 40, 100, b"b" * 60, token=token))
+        # A file of one part: the token comes with "done".
+        code, answer = self.send_part("one.tif", 0, 4, b"abcd")
+        self.assertEqual((200, True, 4), (code, answer["done"], answer["offset"]))
+        self.assertEqual({"offset": 0, "done": True, "other": False}, self.m.upload_state("one.tif", answer["token"]))
+        # A part with no list beside it (copied in by hand) is nobody's upload.
+        self.put("imagery/incoming/hand.tif.part", 40)
+        self.assertEqual(409, self.send_part("hand.tif", 40, 100, b"b" * 60, token="x" * 22)[0])
+        self.assertTrue(self.m.upload_state("hand.tif", "x" * 22)["other"])
+
+    def test_a_sender_that_is_too_slow_does_not_hold_the_upload(self):
+        token = self.first_part("north.tif", 1 << 20, b"a" * 1000)
+
+        class Trickle:
+            """A sender that gives a byte at each read, for as long as it is asked."""
+            sent = 0
+
+            def read1(self, n):
+                Trickle.sent += 1
+                return b"x"
+
+            def tell(self):
+                return 0
+        clock = iter(range(0, 10 ** 9, 5))                              # each look at the time: 5 seconds later
+        with mock.patch.object(self.m.time, "monotonic", side_effect=lambda: next(clock)):
+            code, answer = self.send_part("north.tif", 1000, 1 << 20, b"", length=500_000, token=token, rfile=Trickle())
+        self.assertEqual(400, code)
+        self.assertIn("did not arrive in time", answer["error"])
+        self.assertLess(Trickle.sent, 20, "a part of 500 kB has a minute, not a minute for each byte")
+        self.assertTrue(self.closed, "the rest of the part is not read: the connection ends with the answer")
+        self.assertEqual(1000, os.path.getsize(os.path.join(self.incoming, "north.tif.part")), "half a part is taken back")
+        self.assertIsNone(self.m.UPLOADING["file"])
+        self.assertTrue(self.m.UPLOADS.acquire(blocking=False), "the next upload can start")
+        self.m.UPLOADS.release()
+        self.assertEqual(200, self.send_part("north.tif", 1000, 1 << 20, b"b" * 1000, token=token)[0], "and this one carries on")
+        # A larger part has more time: 16 kB a second at least.
+        self.assertEqual(16 << 10, self.m.PART_MIN_RATE)
+
+    def test_an_upload_with_an_unsafe_name_is_refused(self):
+        for name in (".north.tif", "-north.tif", "north.txt", "north.tif.part", "a%2Fnorth.tif", "..%2Fnorth.tif", "north%20field.tif", "n" * 101 + ".tif"):
+            code, answer = self.send_part(name, 0, 4, b"abcd")
+            self.assertEqual(400, code, name)
+            self.assertIn("file name", answer["error"])
+            self.assertEqual(0, self.unread, "the refused part was read to its end first")
+        self.assertFalse(os.path.exists(self.incoming) and os.listdir(self.incoming))
+        self.assertEqual(200, self.send_part("North_Field-2.TIFF", 0, 4, b"abcd")[0])
+
+    def test_an_upload_from_another_site_or_from_no_page_is_refused(self):
+        for origin in (None, "http://other.example", "null"):
+            code, answer = self.send_part("north.tif", 0, 4, b"abcd", origin=origin)
+            self.assertEqual(400, code, origin)
+            self.assertIn("did not come from the Map Builder page", answer["error"])
+        self.assertEqual(400, self.send_part("north.tif", 0, 4, b"abcd", origin="http://maps.example", host="maps.example:8080")[0])
+        self.assertFalse(os.path.exists(os.path.join(self.incoming, "north.tif")))
+        self.assertEqual(200, self.send_part("north.tif", 0, 4, b"abcd", origin="https://maps.example:8443", host="maps.example:8443")[0])
+
+    def test_the_upload_and_the_rest_ask_for_the_access_code(self):
+        import http.client
+        os.environ["ADMIN_PIN"] = "1234"
+        server = self.m.ThreadingHTTPServer(("127.0.0.1", 0), self.m.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+
+        def call(method, path, body=None, cookie=None, kind="application/json", token=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            headers = {"Content-Type": kind, "Origin": f"http://127.0.0.1:{port}"}
+            if cookie:
+                headers["Cookie"] = cookie
+            if token:
+                headers["X-Upload-Token"] = token
+            c.request(method, path, body, headers)
+            r = c.getresponse()
+            data, cookie_out = r.read(), r.getheader("Set-Cookie")
+            c.close()
+            return r.status, json.loads(data or b"{}"), cookie_out
+        data = b"0123456789"
+        put = lambda offset, part, cookie=None, token=None: call("PUT", f"/api/imagery/upload/north.tif?offset={offset}&total=10", part, cookie,
+                                                                 "application/octet-stream", token)
+        self.assertEqual((401, {"error": "pin"}), put(0, data[:6])[:2])
+        self.assertFalse(os.path.exists(self.incoming) and os.listdir(self.incoming), "nothing is kept of it")
+        for method, path, body in (("GET", "/api/imagery", None), ("GET", "/api/imagery/log", None),
+                                   ("GET", "/api/imagery/upload/north.tif", None),
+                                   ("POST", "/api/imagery/import", '{"file": "north.tif"}'),
+                                   ("POST", "/api/imagery/discard", '{"file": "north.tif"}'),
+                                   ("POST", "/api/imagery/rename", '{"id": "0123456789ab", "name": "x"}'),
+                                   ("POST", "/api/imagery/cancel", "{}")):
+            self.assertEqual((401, {"error": "pin"}), call(method, path, body)[:2], path)
+        cookie = call("POST", "/api/login", '{"pin": "1234"}')[2].split(";")[0]
+        status, first, _ = put(0, data[:6], cookie)
+        token = first.pop("token")
+        self.assertEqual((200, {"ok": True, "offset": 6}), (status, first))
+        self.assertEqual((200, {"offset": 6, "done": False, "other": True}), call("GET", "/api/imagery/upload/north.tif", cookie=cookie)[:2])
+        self.assertEqual((200, {"offset": 6, "done": False, "other": False}),
+                         call("GET", "/api/imagery/upload/north.tif", cookie=cookie, token=token)[:2], "the token comes in a header")
+        self.assertEqual(409, put(6, data[6:], cookie)[0])
+        self.assertEqual((200, {"ok": True, "offset": 10, "done": True}), put(6, data[6:], cookie, token)[:2])
+        with open(os.path.join(self.incoming, "north.tif"), "rb") as f:
+            self.assertEqual(data, f.read())
+        status, body, _ = call("GET", "/api/imagery", cookie=cookie)
+        self.assertEqual((200, ["north.tif"]), (status, [r["file"] for r in body["incoming"]]))
+        self.assertEqual((200, {"from": 0, "next": 0, "text": ""}), call("GET", "/api/imagery/log?from=0", cookie=cookie)[:2])
+        self.assertEqual(400, call("GET", "/api/imagery/upload/.hidden.tif", cookie=cookie)[0])
+
+    def test_an_upload_that_is_too_large_is_refused_before_it_is_read(self):
+        code, answer = self.send_part("north.tif", 0, 10, b"abcd", length="")
+        self.assertEqual((411, 4), (code, self.unread))
+        code, answer = self.send_part("north.tif", 0, 1 << 30, b"abcd", length=(16 << 20) + 1)
+        self.assertEqual((413, 4), (code, self.unread))
+        self.assertIn("16 MB", answer["error"])
+        self.assertEqual(413, self.send_part("north.tif", 0, 10, b"")[0])
+        self.assertEqual(200, self.send_part("edge.tif", 0, 1 << 30, b"x" * 100, length=None)[0])
+        # The size of the whole file: IMAGERY_MAX_UPLOAD_GB, 20 without the setting.
+        code, answer = self.send_part("north.tif", 0, 20 * 1024 ** 3 + 1, b"abcd")
+        self.assertEqual((413, 0), (code, self.unread))
+        self.assertIn("larger than 20 GB", answer["error"])
+        self.assertIn("data/imagery/incoming", answer["error"])
+        self.write_env("IMAGERY_MAX_UPLOAD_GB=0.5\n")
+        self.assertEqual(413, self.send_part("north.tif", 0, 1024 ** 3, b"abcd")[0])
+        self.assertEqual(0.5, self.m.imagery_status()["max_upload_gb"])
+        # Parts that cannot be parts of this file.
+        for offset, total in ((8, 10), (-1, 10), (0, 0), ("x", 10)):
+            self.assertEqual(400, self.send_part("north.tif", offset, total, b"abcd")[0], (offset, total))
+        self.assertEqual(["edge.tif.part", "edge.tif.part.json"], sorted(os.listdir(self.incoming)))
+
+    def test_an_upload_needs_room_for_the_file_and_its_import(self):
+        self.ram = 16                                                  # no Pi mode: no reserve
+        gb = 1024 ** 3
+        self.disk(4.1)
+        code, answer = self.send_part("north.tif", 0, gb, b"abcd")     # 4 x 1 GB + 200 MB
+        self.assertEqual((400, 0), (code, self.unread))
+        self.assertIn("The upload and its import need about 4.2 GB, but only 4.1 GB is free", answer["error"])
+        self.assertFalse(os.path.exists(os.path.join(self.incoming, "north.tif.part")))
+        self.disk(4.3)
+        token = self.first_part("north.tif", gb, b"abcd")
+        # Every part asks, for the bytes that are still to come: other work fills the drive too.
+        self.disk(0.9)
+        code, answer = self.send_part("north.tif", 4, gb, b"abcd", token=token)
+        self.assertEqual((400, 0), (code, self.unread))
+        self.assertIn("Not enough free storage. The rest of the upload needs about 1.0 GB, but only 0.9 GB is free", answer["error"])
+        self.assertEqual(4, os.path.getsize(os.path.join(self.incoming, "north.tif.part")))
+        self.disk(1.1)
+        self.assertEqual(200, self.send_part("north.tif", 4, gb, b"abcd", token=token)[0])
+        self.ram = 3.7                                                 # Pi mode: 5 GB stay free
+        self.disk(9)
+        code, answer = self.send_part("south.tif", 0, gb, b"abcd")
+        self.assertEqual(400, code)
+        self.assertIn("5 GB must stay free for the system", answer["error"])
+        self.disk(5.9)                                                 # the reserve counts at every part
+        code, answer = self.send_part("north.tif", 8, gb, b"abcd", token=token)
+        self.assertEqual(400, code)
+        self.assertIn("The rest of the upload needs about 1.0 GB, and 5 GB must stay free for the system, but only 5.9 GB is free", answer["error"])
+
+    def test_only_one_upload_runs_at_a_time(self):
+        self.assertTrue(self.m.UPLOADS.acquire(blocking=False))        # another upload's part is being written
+        try:
+            code, answer = self.send_part("north.tif", 0, 10, b"abcd")
+        finally:
+            self.m.UPLOADS.release()
+        self.assertEqual((400, 0), (code, self.unread))
+        self.assertIn("Another upload is in progress", answer["error"])
+        self.assertFalse(os.path.exists(os.path.join(self.incoming, "north.tif.part")))
+        token = self.first_part("north.tif", 10, b"abcd")              # the lock is given back after each part
+        self.assertEqual(200, self.send_part("north.tif", 4, 10, b"abcd", token=token)[0])
+        self.assertIsNone(self.m.UPLOADING["file"])
+
+    def test_a_part_that_stops_short_is_taken_back(self):
+        token = self.first_part("north.tif", 100, b"a" * 40)
+        code, answer = self.send_part("north.tif", 40, 100, b"b" * 25, length=60, token=token)     # the sender went after 25 bytes
+        self.assertEqual(400, code)
+        self.assertIn("stopped before the end of a part", answer["error"])
+        self.assertEqual(40, os.path.getsize(os.path.join(self.incoming, "north.tif.part")))
+        self.assertEqual({"offset": 40, "done": False, "other": False}, self.m.upload_state("north.tif", token))
+        self.assertEqual((200, {"ok": True, "offset": 100, "done": True}), self.send_part("north.tif", 40, 100, b"c" * 60, token=token))
+        with open(os.path.join(self.incoming, "north.tif"), "rb") as f:
+            self.assertEqual(b"a" * 40 + b"c" * 60, f.read())
+
+    def test_a_name_that_differs_in_capitals_only_is_the_same_file(self):
+        self.put("imagery/incoming/North.tif")
+        code, answer = self.send_part("north.tif", 0, 10, b"abcd")
+        self.assertEqual(400, code)
+        self.assertIn("(North.tif)", answer["error"])
+        self.put("imagery/incoming/South.TIF.part")
+        self.assertEqual(400, self.send_part("south.tif", 0, 10, b"abcd")[0])
+        self.assertEqual(["North.tif", "South.TIF.part"], sorted(os.listdir(self.incoming)))
+
+    def test_discard_deletes_an_upload_finished_or_not(self):
+        part, ready = self.put("imagery/incoming/north.tif.part"), self.put("imagery/incoming/south.tif")
+        other = self.put("imagery/index.json")
+        for file in ("../index.json", "index.json", "missing.tif", "", None, "-x.tif", "north.tif"):
+            code, answer = self.post("/api/imagery/discard", {"file": file})
+            self.assertEqual(400, code, file)
+            self.assertIn("not in the server's import folder", answer["error"])
+        self.m.UPLOADING["file"] = "north.tif"
+        self.assertIn("This file is being uploaded. Press Cancel Upload first.", self.post("/api/imagery/discard", {"file": "north.tif.part"})[1]["error"])
+        self.m.UPLOADING["file"] = None
+        self.running(request={"file": "south.tif"})
+        self.assertIn("being imported", self.post("/api/imagery/discard", {"file": "south.tif"})[1]["error"])
+        self.assertEqual((200, {"ok": True}), self.post("/api/imagery/discard", {"file": "north.tif.part"}), "an upload is not part of the job")
+        os.remove(self.m.IMAGERY_JOB)
+        # scripts/imagery.sh on the command line may be importing the file (it holds the build lock).
+        lock = self.m.build_lock()
+        try:
+            code, answer = self.post("/api/imagery/discard", {"file": "south.tif"})
+        finally:
+            lock.close()
+        self.assertEqual((400, self.m.COMMAND_LINE + " Delete the file when it has finished."), (code, answer["error"]))
+        self.assertTrue(os.path.exists(ready))
+        self.assertEqual((200, {"ok": True}), self.post("/api/imagery/discard", {"file": "south.tif"}))
+        self.assertFalse(os.path.exists(part) or os.path.exists(ready))
+        self.assertTrue(os.path.exists(other))
+        # While an imagery job of the page runs on another file, the lock is its own: a waiting file can go.
+        ready = self.put("imagery/incoming/west.tif")
+        self.running(request={"file": "south.tif"})
+        lock = self.m.build_lock()
+        try:
+            self.assertEqual((200, {"ok": True}), self.post("/api/imagery/discard", {"file": "west.tif"}))
+        finally:
+            lock.close()
+
+    # ---------- the list ----------
+
+    def test_the_list_has_the_newest_flight_first_and_what_waits(self):
+        old, new, same_day = self.flight(self.A, "North", "2026-01-10", 300.0), self.flight(self.B, "South", "2026-02-01", 100.0), self.flight("00000000000c", "West", "2026-01-10", 200.0)
+        self.index(old, new, same_day)
+        self.layer(same_day, old, new)                                 # bottom to top
+        self.put("imagery/incoming/ready.tif", 3000)
+        self.put("imagery/incoming/half.tif.part", 2000)
+        self.put("imagery/incoming/North Field (1).tif", 10)           # copied in by hand
+        self.put("imagery/incoming/notes.txt", 10)
+        self.put("imagery/tmp/x.mbtiles", 10)
+        with mock.patch.object(self.m, "build_lock", side_effect=AssertionError("the list never looks at the build lock")):
+            got = self.m.imagery_status()
+        self.assertEqual(["South", "North", "West"], [i["name"] for i in got["items"]], "on one date the later import is on top")
+        self.assertEqual(old, got["items"][1], "each with all the list keeps")
+        self.assertEqual([("North Field (1).tif", 10, False), ("ready.tif", 3000, True)],
+                         [(r["file"], r["bytes"], r["name_ok"]) for r in got["incoming"]])
+        self.assertEqual([{"file": "ready.tif", "bytes": 3000, "name_ok": True}], got["incoming"][1:], "and nothing else of a file")
+        self.assertEqual([{"file": "half.tif", "bytes": 2000}], got["uploads"])
+        self.assertEqual({"bytes": os.path.getsize(self.m.IMAGERY_LAYER), "in_step": True, "free_gb": 500,
+                          "max_upload_gb": 20, "part_mb": 8, "uploading": None, "busy": None, "job": None},
+                         {k: v for k, v in got.items() if k not in ("items", "incoming", "uploads")})
+
+    def test_a_server_with_no_imagery_has_an_empty_list(self):
+        got = self.m.imagery_status()                                  # not even the folder
+        self.assertEqual(([], [], [], 0, True, None), tuple(got[k] for k in ("items", "incoming", "uploads", "bytes", "in_step", "job")))
+        subprocess.run(["bash", os.path.join(os.path.dirname(HERE), "scripts", "data-placeholders.sh")], check=True,
+                       capture_output=True, env=dict(os.environ, FIELDMAP_DATA=self.data))
+        got = self.m.imagery_status()                                  # the empty file of a new server
+        self.assertEqual(([], 0, True), (got["items"], got["bytes"], got["in_step"]))
+        with open(self.m.IMAGERY_INDEX, "w") as f:
+            f.write("{ half a file")
+        self.assertEqual([], self.m.imagery_status()["items"])
+
+    def test_a_file_that_is_still_being_copied_is_not_ready(self):
+        path = self.put("imagery/incoming/north.tif", 1000, age=0)     # written just now
+        self.assertEqual([], self.m.imagery_status()["incoming"])
+        with mock.patch.object(self.m, "start_imagery") as start:
+            code, answer = self.post("/api/imagery/import", {"file": "north.tif"})
+            self.assertEqual(400, code)
+            self.assertIn("still being copied", answer["error"])
+            start.assert_not_called()
+            os.utime(path, (time.time() - 6,) * 2)                     # quiet for more than 5 seconds
+            self.assertEqual(["north.tif"], [r["file"] for r in self.m.imagery_status()["incoming"]])
+            with mock.patch.object(self.m.shutil, "which", return_value="/usr/bin/docker"):
+                self.assertEqual((200, {"ok": True}), self.post("/api/imagery/import", {"file": "north.tif"}))
+            start.assert_called_once()
+
+    def test_a_layer_that_does_not_match_the_list_is_told_but_not_during_a_job(self):
+        a, b = self.flight(self.A, "North", "2026-01-10", 100.0), self.flight(self.B, "South", "2026-02-01", 200.0)
+        self.index(a, b)
+        self.layer(a)                                                  # a run was killed before the layer had both
+        self.assertFalse(self.m.imagery_status()["in_step"])
+        self.layer(a, dict(b, date="2026-03-01"))
+        self.assertFalse(self.m.imagery_status()["in_step"], "the flight date counts too")
+        os.remove(self.m.IMAGERY_LAYER)
+        self.assertFalse(self.m.imagery_status()["in_step"])
+        self.running()
+        self.assertTrue(self.m.imagery_status()["in_step"], "the layer is written first, the list a moment later")
+
+    # ---------- what the page asks for ----------
+
+    def start(self, path, body):
+        """A POST with Docker there: the answer, and what would have started."""
+        with mock.patch.object(self.m, "start_imagery") as start, \
+                mock.patch.object(self.m.shutil, "which", return_value="/usr/bin/docker"):
+            answer = self.post(path, body)
+        return answer, [c.args for c in start.call_args_list]
+
+    def test_an_import_is_checked_before_it_starts(self):
+        self.put("imagery/incoming/north.tif", 1000)
+        self.put("imagery/incoming/half.tif.part", 1000)
+        self.put("imagery/incoming/North Field.tif", 1000)
+        self.put("imagery/north.tif", 1000)
+        os.symlink(os.path.join(self.data, "imagery", "north.tif"), os.path.join(self.incoming, "link.tif"))
+        os.makedirs(os.path.join(self.incoming, "folder.tif"))
+        for file in ("missing.tif", "../north.tif", "half.tif.part", "half.tif", "North Field.tif", "link.tif", "folder.tif", "--keep", "", None, 7):
+            answer, started = self.start("/api/imagery/import", {"file": file, "name": "North", "date": "2026-01-10"})
+            self.assertEqual((400, []), (answer[0], started), file)
+            self.assertIn("not in the server's import folder", answer[1]["error"])
+        for date in ("10.01.2026", "2026-1-10", "2026-13-01", "20260110", "2026-01-10T10:00", "--keep", "2026-01-10 --keep"):
+            answer, started = self.start("/api/imagery/import", {"file": "north.tif", "name": "North", "date": date})
+            self.assertEqual((400, []), (answer[0], started), date)
+            self.assertIn("YEAR-MONTH-DAY", answer[1]["error"])
+        for name in ("-north", "--keep", "North\x00", "North\x1b[31m"):
+            answer, started = self.start("/api/imagery/import", {"file": "north.tif", "name": name, "date": ""})
+            self.assertEqual((400, []), (answer[0], started), name)
+        answer, started = self.start("/api/imagery/import", {"file": "north.tif", "name": "  North \n field\t2 ", "date": " 2026-01-10 "})
+        self.assertEqual((200, {"ok": True}), answer)
+        self.assertEqual([("import", "North field 2", {"file": "north.tif", "name": "North field 2", "date": "2026-01-10"})], started)
+        # No name and no date: the importer takes the file's name, and the date the file itself carries.
+        answer, started = self.start("/api/imagery/import", {"file": "north.tif"})
+        self.assertEqual([("import", "north.tif", {"file": "north.tif", "name": "", "date": ""})], started)
+        answer, started = self.start("/api/imagery/import", {"file": "north.tif", "name": "N" * 200})
+        self.assertEqual("N" * 80, started[0][2]["name"])
+
+    def test_an_import_needs_room_for_its_tiles(self):
+        self.ram = 16
+        self.put("imagery/incoming/north.tif", 1024 ** 3)
+        self.disk(3.1)                                                 # 3 x 1 GB + 200 MB
+        answer, started = self.start("/api/imagery/import", {"file": "north.tif"})
+        self.assertEqual((400, []), (answer[0], started))
+        self.assertIn("The import needs about 3.2 GB, but only 3.1 GB is free", answer[1]["error"])
+        self.disk(3.3)
+        self.assertEqual(200, self.start("/api/imagery/import", {"file": "north.tif"})[0][0])
+
+    def test_remove_date_and_rebuild_are_checked_before_they_start(self):
+        self.index(self.flight(self.A, "North", "2026-01-10", 100.0))
+        for path in ("/api/imagery/remove", "/api/imagery/date", "/api/imagery/rename"):
+            for ident in (self.B, "0123456789AB", "0123456789a", self.A + "0", "--keep", "../" + self.A, "", None, 5, [self.A]):
+                answer, started = self.start(path, {"id": ident, "date": "2026-01-11", "name": "x"})
+                self.assertEqual((400, []), (answer[0], started), (path, ident))
+                self.assertIn("not in the imagery layer anymore", answer[1]["error"])
+        for date in ("", None, "11.01.2026", "-1"):
+            answer, started = self.start("/api/imagery/date", {"id": self.A, "date": date})
+            self.assertEqual((400, []), (answer[0], started), date)
+        self.assertEqual(((200, {"ok": True}), [("remove", "North", {"id": self.A})]), self.start("/api/imagery/remove", {"id": self.A}))
+        self.assertEqual(((200, {"ok": True}), [("date", "North", {"id": self.A, "date": "2026-01-11"})]),
+                         self.start("/api/imagery/date", {"id": self.A, "date": "2026-01-11"}))
+        self.assertEqual(((200, {"ok": True}), [("rebuild", "", {})]), self.start("/api/imagery/rebuild", {}))
+        self.assertEqual(((404, {"error": "not found"}), []), self.start("/api/imagery/merge", {}))
+        with mock.patch.object(self.m, "start_imagery") as start, mock.patch.object(self.m.shutil, "which", return_value=None):
+            code, answer = self.post("/api/imagery/rebuild", {})
+        self.assertEqual(400, code)
+        self.assertIn("Docker is not installed", answer["error"])
+        start.assert_not_called()
+
+    def test_a_new_name_is_also_written_to_the_orthophotos_own_file(self):
+        a = self.flight(self.A, "North", "2026-01-10", 100.0)
+        self.index(a)
+        path = os.path.join(self.m.IMAGERY, "items", self.A + ".mbtiles")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        db = sqlite3.connect(path)
+        db.execute("CREATE TABLE metadata (name TEXT, value TEXT)")
+        db.execute("INSERT INTO metadata VALUES ('fieldmap_item', ?)", (json.dumps(a),))
+        db.commit()
+        db.close()
+        with mock.patch.object(self.m.shutil, "which", return_value=None):
+            self.assertEqual(200, self.post("/api/imagery/rename", {"id": self.A, "name": "North field"})[0])
+        db = sqlite3.connect(path)
+        rows = db.execute("SELECT value FROM metadata WHERE name = 'fieldmap_item'").fetchall()
+        db.close()
+        self.assertEqual([dict(a, name="North field")], [json.loads(r[0]) for r in rows], "a list made again from the files has the new name")
+
+    def test_a_new_name_is_written_at_once_with_the_build_lock(self):
+        a, b = self.flight(self.A, "North", "2026-01-10", 100.0), self.flight(self.B, "South", "2026-02-01", 200.0)
+        self.index(a, b)
+        seen = []
+        real = self.m.write_imagery_index
+
+        def write(index):
+            seen.append(self.m.build_locked())
+            real(index)
+
+        with mock.patch.object(self.m.subprocess, "Popen") as popen, mock.patch.object(self.m, "restart_tileserver") as restart, \
+                mock.patch.object(self.m, "write_imagery_index", side_effect=write), \
+                mock.patch.object(self.m.shutil, "which", return_value=None):          # it needs no Docker
+            self.assertEqual((200, {"ok": True, "name": "North field"}), self.post("/api/imagery/rename", {"id": self.A, "name": " North  field "}))
+            popen.assert_not_called()                                  # not a job
+            restart.assert_not_called()                                # the name is not in the tiles
+        self.assertEqual([True], seen, "written with the lock held")
+        self.assertFalse(self.m.build_locked(), "and the lock is given back")
+        with open(self.m.IMAGERY_INDEX) as f:
+            index = json.load(f)
+        self.assertEqual({"version": 1, "items": [dict(a, name="North field"), b]}, index, "nothing else changes")
+        self.assertFalse(os.path.exists(self.m.IMAGERY_INDEX + ".tmp"))
+        self.assertFalse(os.path.exists(self.m.IMAGERY_JOB), "the last job's record stays as it is")
+        for name in ("", "   ", None, "-x", "a\x07b"):
+            self.assertEqual(400, self.post("/api/imagery/rename", {"id": self.A, "name": name})[0], name)
+        lock = self.m.build_lock()                                     # scripts/imagery.sh on the command line
+        try:
+            code, answer = self.post("/api/imagery/rename", {"id": self.A, "name": "Other"})
+        finally:
+            lock.close()
+        self.assertEqual(400, code)
+        self.assertIn("command line", answer["error"])
+        self.assertEqual("North field", self.m.imagery_items()[0]["name"])
+
+    # ---------- the job ----------
+
+    def test_a_job_starts_as_its_own_process_with_its_own_record_and_log(self):
+        build = {"state": "done", "pid": 1, "started": 1, "request": {"regions": ["us/delaware"], "names": ["Delaware"], "layers": ["basemap"], "options": {}}}
+        self.m.write_json(self.m.JOB, build)
+        with open(self.m.LOG, "w") as f:
+            f.write("the last build\n")
+        open(self.m.CANCEL, "w").close()                               # left by an earlier Cancel
+        with mock.patch.object(self.m.subprocess, "Popen", return_value=mock.Mock(pid=4321)) as popen:
+            self.m.start_imagery("import", "North", {"file": "north.tif", "name": "North", "date": ""})
+        argv = popen.call_args.args[0]
+        self.assertEqual([os.path.abspath(self.m.__file__), "run-imagery-job"], argv[1:])
+        self.assertEqual(self.root, popen.call_args.kwargs["cwd"])
+        self.assertTrue(popen.call_args.kwargs["start_new_session"], "it carries on when the page's server stops")
+        self.assertEqual(self.m.IMAGERY_LOG, popen.call_args.kwargs["stdout"].name)
+        job = self.m.read_json(self.m.IMAGERY_JOB, None)
+        self.assertEqual(("running", 4321, "import", "North", {"file": "north.tif", "name": "North", "date": ""}),
+                         tuple(job[k] for k in ("state", "pid", "action", "label", "request")))
+        self.assertFalse(os.path.exists(self.m.CANCEL))
+        self.assertEqual(build, self.m.read_json(self.m.JOB, None), "the last map build's record is not touched")
+        with open(self.m.LOG) as f:
+            self.assertEqual("the last build\n", f.read())
+
+    def run_job(self, action, request, code=0, log="", restart=True, during=None, containers=(), at_restart=None):
+        """The job's own process, with the script, Docker and the tile server replaced. Gives the record it leaves,
+        the script's Popen call and the restart's calls. during(cancel): what happens while the script runs;
+        cancel() is the Cancel button (the job's SIGTERM). containers: what each look for the job's
+        containers finds (then none). at_restart(cancel): while the tile server restarts.
+        self.seen: in their order, "settle", "script", and what was killed."""
+        self.m.write_json(self.m.IMAGERY_JOB, {"state": "running", "pid": None, "started": 5.5, "action": action,
+                                               "label": "North", "request": request})
+        with open(self.m.IMAGERY_LOG, "w") as f:
+            f.write(log)
+        held, locks, take, looks = [], [], self.m.build_lock, list(containers)
+        seen = self.seen = []
+        settle = self.m.settle_layer
+        child = mock.Mock(pid=4321, poll=lambda: None if seen[-1:] == ["script"] else code)
+
+        def wait():
+            held.append(self.m.build_locked())
+            if during:
+                during(lambda: heard.call_args.args[1](self.m.signal.SIGTERM, None))
+            seen.append("ended")
+            return code
+
+        def docker(*args, **_kw):
+            if args[0] == "kill":
+                seen.append(args)
+            return mock.Mock(stdout=looks.pop(0) if args[0] == "ps" and looks else "", returncode=0)
+
+        def restarted(*_):
+            if at_restart:
+                at_restart(lambda: heard.call_args.args[1](self.m.signal.SIGTERM, None))
+            return restart
+
+        child.wait = wait
+        with mock.patch.object(self.m, "build_lock", side_effect=lambda: locks.append(take()) or locks[-1]), \
+                mock.patch.object(self.m.subprocess, "Popen", side_effect=lambda *a, **k: seen.append("script") or child) as popen, \
+                mock.patch.object(self.m, "docker", side_effect=docker), \
+                mock.patch.object(self.m, "settle_layer", side_effect=lambda: seen.append("settle") or settle()), \
+                mock.patch.object(self.m.os, "killpg", side_effect=lambda *a: seen.append(("killpg", *a))), \
+                mock.patch.object(self.m, "restart_tileserver", side_effect=restarted) as restarts, \
+                mock.patch.object(self.m.os, "nice") as nice, mock.patch.object(self.m.signal, "signal") as heard, \
+                mock.patch.object(self.m.time, "sleep"), mock.patch("builtins.print"), self.assertRaises(SystemExit):
+            self.m.run_imagery_job()
+        for f in filter(None, locks):                                  # the job's process ends with its lock open
+            f.close()
+        if popen.called:
+            self.assertEqual([True], held, "the build lock is held while the script runs")
+            nice.assert_called_once_with(10)
+            self.assertEqual(self.m.signal.SIGTERM, heard.call_args.args[0])
+        return self.m.read_json(self.m.IMAGERY_JOB, None), popen.call_args, restarts.call_count
+
+    def test_the_job_gives_the_script_each_value_as_one_argument(self):
+        script = os.path.join(self.root, "scripts", "imagery.sh")
+        job, call, restarts = self.run_job("import", {"file": "north.tif", "name": "North field --keep", "date": "2026-01-10"})
+        self.assertEqual([script, "import", os.path.join(self.incoming, "north.tif"), "--name=North field --keep", "--date=2026-01-10"], call.args[0])
+        env = call.kwargs["env"]
+        self.assertEqual(("1", "1"), (env["FIELDMAP_BUILD_LOCKED"], env["IMAGERY_NO_HINT"]), "the script shares the lock, and leaves the restart to the job")
+        self.assertEqual(1, len(call.kwargs["pass_fds"]), "the open lock file goes along")
+        self.assertEqual((self.root, True), (call.kwargs["cwd"], call.kwargs["start_new_session"]))
+        self.assertNotIn("shell", call.kwargs)
+        self.assertEqual(("done", "The orthophoto is in the imagery layer.", True, 1), (job["state"], job["message"], job["ready"], restarts))
+        self.assertFalse(self.m.build_locked())
+        self.assertEqual(["settle", "script", "ended"], self.seen, "what an earlier run left half-written is taken back first")
+        self.assertTrue(callable(call.kwargs["preexec_fn"]), "the script hears a Cancel though the job held it back while it started")
+        # Without a name and a date the importer chooses.
+        self.assertEqual(["import", os.path.join(self.incoming, "north.tif")], self.run_job("import", {"file": "north.tif", "name": "", "date": ""})[1].args[0][1:])
+        for action, request, argv in (("remove", {"id": self.A}, ["remove", self.A]),
+                                      ("date", {"id": self.A, "date": "2026-01-11"}, ["date", self.A, "2026-01-11"]),
+                                      ("rebuild", {}, ["rebuild"])):
+            job, call, restarts = self.run_job(action, request)
+            self.assertEqual(([script] + argv, "done", 1), (call.args[0], job["state"], restarts), action)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "paused.json")), "no other service is stopped for it")
+
+    def test_a_refused_import_says_why_in_the_importers_own_words(self):
+        log = "Error: an older line\nOrthophoto: x\nError: This file has no position on the Earth.\n"
+        job, _, restarts = self.run_job("import", {"file": "north.tif", "name": "", "date": ""}, code=2, log=log)
+        self.assertEqual(("failed", "This file has no position on the Earth.", 0), (job["state"], job["message"], restarts))
+        job, _, restarts = self.run_job("import", {"file": "north.tif", "name": "", "date": ""}, code=137, log=log)
+        self.assertEqual(("failed", 0), (job["state"], restarts))
+        self.assertIn("The log shows the error", job["message"])
+        job, _, _ = self.run_job("remove", {"id": self.A}, restart=False)
+        self.assertEqual("done", job["state"])
+        self.assertIn("the map server did not restart", job["message"])
+
+    def test_a_job_does_not_start_beside_a_build_on_the_command_line(self):
+        self.m.write_json(self.m.IMAGERY_JOB, {"state": "running", "pid": None, "started": 5.5, "action": "rebuild", "label": "", "request": {}})
+        lock = self.m.build_lock()
+        try:
+            with mock.patch.object(self.m.subprocess, "Popen") as popen, mock.patch("builtins.print"), self.assertRaises(SystemExit):
+                self.m.run_imagery_job()
+        finally:
+            lock.close()
+        popen.assert_not_called()
+        job = self.m.read_json(self.m.IMAGERY_JOB, None)
+        self.assertEqual("failed", job["state"])
+        self.assertIn("command line", job["message"])
+
+    def test_a_cancel_before_the_script_started_starts_no_script(self):
+        open(self.m.CANCEL, "w").close()                               # pressed before the job could hear it
+        job, call, restarts = self.run_job("rebuild", {}, containers=["abc123\n"])
+        self.assertIsNone(call)
+        self.assertEqual(["settle", ("kill", "abc123"), "settle"], self.seen)
+        self.assertEqual(("cancelled", "Canceled. The list shows what the imagery layer holds now.", 0), (job["state"], job["message"], restarts))
+        self.assertFalse(os.path.exists(self.m.IMAGERY_LAYER), "a missing layer is not made by the check after a stop")
+
+    def test_cancel_stops_the_script_and_its_containers(self):
+        # The container is only starting when Cancel comes: the first looks find none, a later one does.
+        job, call, restarts = self.run_job("import", {"file": "north.tif", "name": "", "date": ""}, during=lambda cancel: cancel(),
+                                           containers=["", "", "late1\n", "late1\n", ""])
+        self.assertEqual(["settle", "script", ("killpg", 4321, self.m.signal.SIGTERM), ("kill", "late1"), ("kill", "late1"), "settle"], self.seen,
+                         "the script, then its containers until none is left, then the layer")
+        self.assertEqual(("cancelled", "Canceled. The list shows what the imagery layer holds now.", 0), (job["state"], job["message"], restarts))
+
+    def test_a_second_cancel_does_not_interrupt_the_first(self):
+        def twice(cancel):
+            self.m.settle_layer.side_effect = lambda: cancel()         # pressed again while the first is at work
+            cancel()
+        job, _, _ = self.run_job("rebuild", {}, during=twice)
+        self.assertEqual(1, len([s for s in self.seen if s[:1] == ("killpg",)]))
+        self.assertEqual("cancelled", job["state"])
+
+    def test_a_cancel_after_the_script_has_finished_changes_nothing(self):
+        job, _, restarts = self.run_job("remove", {"id": self.A}, at_restart=lambda cancel: cancel())
+        self.assertEqual(("done", "The orthophoto is removed from the imagery layer.", 1), (job["state"], job["message"], restarts))
+        self.assertEqual(["settle", "script", "ended"], self.seen, "nothing is stopped: nothing is left to stop")
+
+    def test_a_container_that_cannot_be_stopped_is_not_called_canceled(self):
+        job, _, restarts = self.run_job("rebuild", {}, during=lambda cancel: cancel(), containers=["abc123\n"] * 50)
+        self.assertEqual(("failed", 0), (job["state"], restarts))
+        self.assertIn("Cancel did not stop the work: its container is still running on the server.", job["message"])
+        self.assertEqual(20, self.seen.count(("kill", "abc123")), "it tried for ten seconds")
+
+    # The script changes the layer before it is stopped or fails (it repairs the layer first, and a
+    # Cancel can come after its last write): the tile server must read the file again.
+    def test_the_map_server_restarts_after_a_stopped_or_failed_job_that_changed_the_layer(self):
+        a = self.flight(self.A, "North", "2026-01-10", 100.0)
+        self.layer()
+        request = {"file": "north.tif", "name": "", "date": ""}
+
+        def replaced(cancel=None):
+            self.layer(a)                                              # a new file in its place
+            if cancel:
+                cancel()
+        job, _, restarts = self.run_job("import", request, during=replaced)
+        self.assertEqual(("cancelled", "Canceled. The list shows what the imagery layer holds now.", 1), (job["state"], job["message"], restarts))
+        job, _, restarts = self.run_job("import", request, during=replaced, restart=False)
+        self.assertEqual(("cancelled", 1), (job["state"], restarts))
+        self.assertEqual("Canceled. The list shows what the imagery layer holds now. But the map server did not restart. "
+                         "On the server, run: docker compose up -d", job["message"])
+        log = "Error: This file is not a GeoTIFF.\n"
+        job, _, restarts = self.run_job("import", request, code=2, log=log, during=lambda cancel: replaced())
+        self.assertEqual(("failed", "This file is not a GeoTIFF.", 1), (job["state"], job["message"], restarts))
+        job, _, restarts = self.run_job("import", request, code=1, during=lambda cancel: replaced(), restart=False)
+        self.assertEqual(("failed", 1), (job["state"], restarts))
+        self.assertTrue(job["message"].endswith("But the map server did not restart. On the server, run: docker compose up -d"))
+        # A layer that is as before: no restart.
+        job, _, restarts = self.run_job("import", request, code=2, log=log)
+        self.assertEqual(("failed", "This file is not a GeoTIFF.", 0), (job["state"], job["message"], restarts))
+        job, _, restarts = self.run_job("import", request, during=lambda cancel: cancel())
+        self.assertEqual(("cancelled", 0), (job["state"], restarts))
+
+    def half_written_layer(self):
+        """imagery.mbtiles as a writer that was killed leaves it: SQLite's journal is beside it."""
+        self.layer(self.flight(self.A, "North", "2026-01-10", 100.0))
+        code = ("import os, signal, sqlite3, sys\n"
+                "db = sqlite3.connect(sys.argv[1])\n"
+                "db.execute('CREATE TABLE tiles (n INTEGER, d BLOB)')\n"
+                "db.execute('DELETE FROM metadata')\n"
+                "for n in range(600):\n"
+                "    db.execute('INSERT INTO tiles VALUES (?, ?)', (n, os.urandom(9000)))\n"
+                "os.kill(os.getpid(), signal.SIGKILL)\n")
+        subprocess.run([sys.executable, "-c", code, self.m.IMAGERY_LAYER])
+        self.assertTrue(os.path.exists(self.m.IMAGERY_LAYER + "-journal"))
+        self.assertFalse(self.m.imagery_in_step([self.flight(self.A, "North", "2026-01-10", 100.0)]), "a reader cannot take it back")
+
+    def test_a_half_written_layer_is_taken_back_before_a_job_and_when_nobody_works_on_it(self):
+        a = self.flight(self.A, "North", "2026-01-10", 100.0)
+        self.half_written_layer()
+        job, _, restarts = self.run_job("import", {"file": "north.tif", "name": "", "date": ""}, code=2, log="Error: refused\n")
+        self.assertFalse(os.path.exists(self.m.IMAGERY_LAYER + "-journal"))
+        self.assertTrue(self.m.imagery_in_step([a]))
+        self.assertEqual(("failed", "refused", 1), (job["state"], job["message"], restarts), "the tile server could not read it before")
+        # The start of the service, and a job whose process is gone: with the build lock, then the tile server.
+        self.half_written_layer()
+        seen = []
+        with mock.patch.object(self.m, "restart_tileserver", side_effect=lambda: seen.append(self.m.build_locked())) as restart, \
+                mock.patch.object(self.m.shutil, "which", return_value="/usr/bin/docker"):
+            lock = self.m.build_lock()                                 # a script is at work on the layer: it settles it itself
+            try:
+                self.m.settle_idle()
+            finally:
+                lock.close()
+            self.assertTrue(os.path.exists(self.m.IMAGERY_LAYER + "-journal"))
+            restart.assert_not_called()
+            self.m.settle_idle()
+            self.assertFalse(os.path.exists(self.m.IMAGERY_LAYER + "-journal"))
+            self.assertTrue(self.m.imagery_in_step([a]))
+            self.assertEqual([False], seen, "restarted once, after the lock is given back")
+            self.m.settle_idle()                                       # nothing half-written: nothing restarts
+            self.assertEqual(1, restart.call_count)
+        with open(os.path.join(os.path.dirname(HERE), "tools", "admin-server.py")) as f:
+            self.assertIn("threading.Thread(target=settle_idle, daemon=True).start()\n    print(\"Map Builder:", f.read(), "at the service's start")
+
+    def test_cancel_signals_only_the_imagery_jobs_own_process(self):
+        self.running(ready=True, pid=4321)
+        with mock.patch.object(self.m.os, "kill") as kill:
+            self.assertEqual((200, {"ok": True}), self.post("/api/imagery/cancel"))
+        kill.assert_called_once_with(4321, self.m.signal.SIGTERM)
+        self.m.is_build_process.assert_called_with(4321, "run-imagery-job")
+        self.assertTrue(os.path.exists(self.m.CANCEL))
+        os.remove(self.m.CANCEL)
+        self.m.write_json(self.m.IMAGERY_JOB, {"state": "done", "pid": 4321, "started": 1, "action": "rebuild", "label": "", "request": {}})
+        with mock.patch.object(self.m.os, "kill") as kill:
+            self.assertEqual((200, {"ok": True}), self.post("/api/imagery/cancel"))
+        kill.assert_not_called()
+        self.assertFalse(os.path.exists(self.m.CANCEL))
+
+    def test_a_job_whose_process_is_gone_is_shown_as_failed(self):
+        self.m.write_json(self.m.IMAGERY_JOB, {"state": "running", "pid": 999999999, "started": 1, "action": "import",
+                                               "label": "North", "request": {"file": "north.tif"}})
+        settled = threading.Event()
+        with mock.patch.object(self.m, "settle_idle", side_effect=settled.set):
+            job = self.m.imagery_job_status()
+            self.assertTrue(settled.wait(5), "what it left half-written in the layer is taken back")
+            settled.clear()
+            self.m.imagery_job_status()
+            self.assertFalse(settled.wait(0.2), "once")
+        self.assertEqual("failed", job["state"])
+        self.assertEqual("The work on the aerial imagery stopped unexpectedly. Was the server shut down? "
+                         "The next change of the aerial imagery checks the imagery layer first, and repairs it.", job["message"])
+        self.assertEqual("failed", self.m.read_json(self.m.IMAGERY_JOB, None)["state"])
+        self.assertIsNone(self.m.busy())
+        # A process of the other kind is not this job: a build's process number says nothing about an imagery job.
+        me = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "admin-server.py", "run-job"])
+        self.addCleanup(me.wait)
+        self.addCleanup(me.kill)
+        for _ in range(500):                                           # until the new process has its own command line
+            if self.m.is_build_process(me.pid):
+                break
+            time.sleep(0.01)
+        self.assertTrue(self.m.is_build_process(me.pid))
+        self.assertFalse(self.m.is_build_process(me.pid, "run-imagery-job"))
+
+    def test_the_progress_is_read_from_the_log(self):
+        self.running(started=7.25)
+        nothing = {"step": None, "steps": 2, "done": None, "total": None}
+        self.assertEqual((nothing, 0), tuple(self.m.imagery_job_status()[k] for k in ("progress", "log_size")))
+        with open(self.m.IMAGERY_LOG, "w") as f:
+            f.write("Map Builder: aerial imagery, import of North\nStep 1/2: write the tiles (zoom 14-20)\n  120 blocks of up to 16 x 16 tiles\n  50/120 blocks, 1,234 tiles, 8 s\n  100/120 bl")
+        job = self.m.imagery_job_status()
+        self.assertEqual({"step": 1, "steps": 2, "done": 50, "total": 120}, job["progress"], "a line that is not complete yet does not count")
+        self.assertEqual(os.path.getsize(self.m.IMAGERY_LOG), job["log_size"])
+        with open(self.m.IMAGERY_LOG, "a") as f:
+            f.write("ocks, 2,468 tiles, 16 s\n")
+        self.assertEqual({"step": 1, "steps": 2, "done": 100, "total": 120}, self.m.imagery_job_status()["progress"])
+        with open(self.m.IMAGERY_LOG, "a") as f:
+            f.write("  120/120 blocks, 3,000 tiles, 20 s\nStep 2/2: add the tiles to the imagery layer\n")
+        self.assertEqual({"step": 2, "steps": 2, "done": None, "total": None}, self.m.imagery_job_status()["progress"])
+        # The next job's log starts at its first byte again.
+        self.running(started=8.5, action="remove")
+        with open(self.m.IMAGERY_LOG, "w") as f:
+            f.write("Removed \"North\" from the imagery layer.\n")
+        job = self.m.imagery_job_status()
+        self.assertEqual((nothing, os.path.getsize(self.m.IMAGERY_LOG)), (job["progress"], job["log_size"]))
+
+    def test_the_logs_are_read_by_one_request_at_a_time(self):
+        # Requests come on threads of their own, and both readers keep how far they have read.
+        self.running(started=9.5)
+        lines = 4000
+        with open(self.m.IMAGERY_LOG, "w") as f, open(self.m.LOG, "w") as g:
+            for n in range(lines):
+                f.write(f"  {n}/{lines} blocks, 1 tiles, 1 s\n")
+                g.write(f"=== step{n} finished\n")
+        real = open
+
+        def slow(path, *a, **k):
+            time.sleep(0.01)                                           # the others get their turn inside a read
+            return real(path, *a, **k)
+        with mock.patch("builtins.open", side_effect=slow):
+            threads = [threading.Thread(target=fn, args=(9.5,)) for fn in (self.m.imagery_progress, self.m.log_steps) * 8]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(os.path.getsize(self.m.IMAGERY_LOG), self.m._imagery_log["offset"])
+        self.assertEqual(lines - 1, self.m.imagery_progress(9.5)["done"])
+        self.assertEqual(os.path.getsize(self.m.LOG), self.m._steps["offset"])
+        self.assertEqual(lines, len(self.m.log_steps(9.5)[0]), "each line counted one time")
+        with mock.patch.object(self.m, "_imagery_progress", side_effect=lambda _job: self.m.LOG_READ.locked()), \
+                mock.patch.object(self.m, "_log_steps", side_effect=lambda _job: self.m.LOG_READ.locked()):
+            self.assertEqual((True, True), (self.m.imagery_progress(9.5), self.m.log_steps(9.5)))
+
+    # ---------- one thing at a time ----------
+
+    def refused(self, path, body=None):
+        with mock.patch.object(self.m, "start_imagery") as start, mock.patch.object(self.m, "start_build") as build, \
+                mock.patch.object(self.m.shutil, "which", return_value="/usr/bin/docker"):
+            code, answer = self.post(path, body)
+        self.assertEqual(400, code, path)
+        start.assert_not_called()
+        build.assert_not_called()
+        return answer["error"]
+
+    def test_nothing_of_imagery_starts_beside_a_build_an_update_free_up_storage_or_the_command_line(self):
+        self.index(self.flight(self.A, "North", "2026-01-10", 100.0))
+        self.put("imagery/incoming/north.tif")
+        asks = (("/api/imagery/import", {"file": "north.tif"}), ("/api/imagery/remove", {"id": self.A}),
+                ("/api/imagery/date", {"id": self.A, "date": "2026-01-11"}), ("/api/imagery/rebuild", {}),
+                ("/api/imagery/rename", {"id": self.A, "name": "Other"}))
+        with mock.patch.object(self.m, "job_status", return_value={"state": "running"}):
+            for path, body in asks:
+                self.assertIn("A map build is in progress.", self.refused(path, body))
+        self.m.CLEANING["running"] = True
+        for path, body in asks:
+            self.assertIn("Free Up Storage is deleting files.", self.refused(path, body))
+        self.m.CLEANING["running"] = False
+        with mock.patch.object(self.m, "update_busy", return_value=True):
+            for path, body in asks:
+                self.assertIn("A software update is running.", self.refused(path, body))
+        lock = self.m.build_lock()
+        try:
+            for path, body in asks:
+                self.assertIn("command line", self.refused(path, body))
+        finally:
+            lock.close()
+        self.running()
+        for path, body in asks:
+            self.assertIn("The aerial imagery is being updated.", self.refused(path, body))
+        self.assertEqual("North", self.m.imagery_items()[0]["name"])
+
+    def test_nothing_else_starts_beside_an_imagery_job(self):
+        self.running()
+        self.assertEqual("The aerial imagery is being updated.", self.m.busy())
+        self.assertIn("The aerial imagery is being updated. Start the build", self.refused("/api/build", self.selection()))
+        self.assertIn("The aerial imagery is being updated. Delete the downloaded data", self.refused("/api/cleanup"))
+        self.assertFalse(self.m.CLEANING["running"])
+        self.assertEqual("The aerial imagery is being updated. Update when it has finished.", self.m.update_building())
+        with mock.patch.object(self.m, "update_busy", return_value=False), \
+                mock.patch.object(self.m, "update_status", side_effect=lambda: {"can_start": False, "blocked": self.m.update_building()}):
+            self.assertIn("The aerial imagery is being updated.", self.refused("/api/update"))
+        self.assertEqual(("running", "import", "North"), tuple(self.m.status()["imagery_job"][k] for k in ("state", "action", "label")),
+                         "the page's own guards see it")
+        os.remove(self.m.IMAGERY_JOB)
+        self.assertIsNone(self.m.busy())
+        self.assertIsNone(self.m.update_building())
+        self.assertIsNone(self.m.status()["imagery_job"])
+
+    def test_the_list_says_what_the_buttons_wait_for_without_a_look_at_the_build_lock(self):
+        self.assertIsNone(self.m.imagery_status()["busy"])
+        with mock.patch.object(self.m, "job_status", return_value={"state": "running"}):
+            self.assertEqual("A map build is in progress.", self.m.imagery_status()["busy"])
+        self.m.CLEANING["running"] = True
+        self.assertEqual("Free Up Storage is deleting files.", self.m.imagery_status()["busy"])
+        self.m.CLEANING["running"] = False
+        with mock.patch.object(self.m, "update_busy", return_value=True):
+            self.assertEqual("A software update is running.", self.m.imagery_status()["busy"])
+        # The page asks every few seconds: a look at the lock takes it for a moment, and a job that starts then fails.
+        # So none of its polls looks: not with a layer that does not match the list either, and not for Software Update.
+        self.index(self.flight(self.A, "North", "2026-01-10", 100.0))
+        self.layer()
+        with mock.patch.object(self.m, "build_lock", side_effect=AssertionError("a poll looked at the build lock")) as lock, \
+                mock.patch.object(self.m.shutil, "which", return_value="/usr/bin/docker"):
+            got = self.m.imagery_status()
+            self.assertEqual((None, False), (got["busy"], got["in_step"]))
+            for path in ("/api/imagery", "/api/status", "/api/update", "/api/cleanup", "/api/imagery/upload/north.tif", "/api/imagery/log"):
+                h = self.m.Handler.__new__(self.m.Handler)
+                h.path, h.headers, sent = path, {}, []
+                h.send = lambda code, data, *a, **k: sent.append(code)
+                h.do_GET()
+                self.assertEqual([200], sent, path)
+        lock.assert_not_called()
+        # At the press the lock is looked at: a script on the command line is told then.
+        held = self.m.build_lock()
+        try:
+            self.assertIsNone(self.m.update_status(lock=False)["blocked"] and self.m.update_building(lock=False))
+            self.assertEqual(self.m.COMMAND_LINE + " Update when it has finished.", self.m.update_building())
+            self.assertFalse(self.m.imagery_status()["in_step"], "no look: the page shows the layer as it is")
+        finally:
+            held.close()
+        self.running()
+        self.assertEqual("The aerial imagery is being updated.", self.m.imagery_status()["busy"])
+
+    def test_free_up_storage_leaves_the_imagery_alone(self):
+        kept = [self.put("imagery/items/0123456789ab.mbtiles"), self.put("imagery/index.json"), self.put("imagery.mbtiles"),
+                self.put("imagery/incoming/north.tif"), self.put("imagery/incoming/half.tif.part")]
+        gone = self.put("incoming/basemap.mbtiles")                    # a build's own "incoming" is another folder
+        self.assertEqual([], self.m.clean_up())
+        self.assertTrue(all(os.path.exists(p) for p in kept))
+        self.assertFalse(os.path.exists(gone))
+
+    # ---------- the map ----------
+
+    def test_the_map_gets_the_outlines_and_nothing_about_the_files(self):
+        self.m.MAP_DATA["at"] = 0
+        self.assertEqual([], self.m.map_imagery())
+        a, b = self.flight(self.A, "North", "2026-01-10", 100.0), self.flight(self.B, "South", "2026-02-01", 200.0)
+        self.index(a, b)
+        got = self.m.map_imagery()
+        self.assertEqual([{k: i[k] for k in ("id", "name", "date", "bounds", "outline")} for i in (b, a)], got)
+        text = json.dumps(got)
+        for private in ("north_field", ".tif", "file", "bytes", "imported", "tiles", "pixel_cm", self.data, self.root):
+            self.assertNotIn(private, text, private)
+        self.index(a)                                                  # read at each call: no wait after a change
+        self.assertEqual([self.A], [i["id"] for i in self.m.map_imagery()])
+        h = self.m.Handler.__new__(self.m.Handler)
+        h.path, h.headers, sent = "/api/mapdata", {}, []
+        h.send = lambda code, data, *a, **k: sent.append((code, data))
+        h.do_GET()
+        self.assertEqual((200, ["layers", "regions", "areas", "first", "imagery"]), (sent[0][0], list(sent[0][1])))
+        self.assertEqual(self.m.map_imagery(), sent[0][1]["imagery"])
+
+    # ---------- the web front ----------
+
+    def test_the_web_front_passes_an_upload_on_as_it_arrives(self):
+        repo = os.path.dirname(HERE)
+        for rel, socket in (("web/nginx.conf", "/run/fieldmap-admin/admin.sock"),
+                            ("pi/nginx/mapadmin-nginx.conf", "/opt/fieldmap-server/data/admin/admin.sock")):
+            with open(os.path.join(repo, rel)) as f:
+                text = f.read()
+            block = text.split("location /mapadmin/api/imagery/upload/ {")[1].split("\n}" if rel.startswith("pi") else "\n    }")[0]
+            for line in ("client_max_body_size 16m;", "proxy_request_buffering off;", "proxy_set_header Host $http_host;",
+                         f"proxy_pass http://unix:{socket}:/api/imagery/upload/;", "error_page 502 503 504 = @no_mapadmin;"):
+                self.assertIn(line, block, rel)
+            self.assertEqual("/run/" in socket, "if (-f /run/fieldmap-admin/no-builder) { return 404; }" in block, rel)
+            plain = text.split("location /mapadmin/ {")[1].split("\n}" if rel.startswith("pi") else "\n    }")[0]
+            self.assertNotIn("client_max_body_size", plain, "only the upload takes more than nginx's 1 MB")
+            self.assertLess(self.m.PART_MB << 20, 16 << 20)
+            self.assertEqual(16 << 20, self.m.PART_MAX)
+        with open(os.path.join(repo, "scripts", "install-nginx.sh")) as f:
+            installer = f.read()
+        self.assertIn('-o "$BUILD_USER" -g "$(id -gn "$BUILD_USER")" "$DATA/imagery" "$DATA/imagery/incoming"', installer,
+                      "the Map Builder's user writes the uploads")
 
 
 if __name__ == "__main__":

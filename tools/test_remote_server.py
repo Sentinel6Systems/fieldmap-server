@@ -396,7 +396,8 @@ class RemoteServerTest(unittest.TestCase):
         allowed = re.search(r'if \(\$uri !~ "(.*)"\)', conf).group(1)
         for path in ["/maps/styles.json", "/maps/styles/topo-usgs/style.json", "/maps/styles/topo-usgs/sprite@2x.png",
                      "/maps/fonts/Open Sans Regular,Open Sans Bold/0-255.pbf", "/maps/data/basemap.json",
-                     "/maps/data/basemap/14/8529/5974.pbf", "/maps/data/hillshade/12/2132/1493.webp"]:
+                     "/maps/data/basemap/14/8529/5974.pbf", "/maps/data/hillshade/12/2132/1493.webp",
+                     "/maps/styles/aerial/style.json", "/maps/data/imagery.json", "/maps/data/imagery/18/1/1.webp"]:
             self.assertRegex(path, allowed)
         for path in ["/maps/styles/topo-usgs/14/8529/5974.png", "/maps/styles/topo-usgs/wmts.xml", "/maps/",
                      "/maps/index.html", "/mapprinter/", "/mapadmin/", "/maps/data/basemap/", "/maps/../etc/passwd",

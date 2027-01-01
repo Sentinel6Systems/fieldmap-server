@@ -36,6 +36,10 @@
       "style": "topo-usgs-dark.json",
       "serve_rendered": true
     },
+    "aerial": {
+      "style": "aerial.json",
+      "serve_rendered": true
+    },
     "topo-usgs-12k": {
       "style": "topo-usgs-12k.json",
       "serve_rendered": false
@@ -77,6 +81,10 @@
     "elevation": {
       "mbtiles": "elevation.mbtiles",
       "tileSize": 256
+    },
+    "imagery": {
+      "mbtiles": "imagery.mbtiles",
+      "sparse": true
     }
   }
 }

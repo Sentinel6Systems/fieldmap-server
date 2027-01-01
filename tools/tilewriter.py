@@ -56,10 +56,22 @@ def run(fn, job_list, jobs, cache):
     return buildmem.run(fn, job_list, jobs, init=_set_cache, initargs=(cache,))
 
 
+# The GDAL drivers that may open a source; None for all of them. A tool that reads a file from
+# outside (imagery.py: an orthophoto somebody uploaded) names the one it expects, so that a file
+# of another kind (a VRT, which can name any other file on the machine) is never opened.
+DRIVERS = None
+
+
+def open_raster(path):
+    if DRIVERS:
+        return gdal.OpenEx(path, gdal.OF_RASTER, allowed_drivers=DRIVERS)
+    return gdal.Open(path)
+
+
 def source(path):
     """A raster, opened once in each process."""
     if path not in _open:
-        _open[path] = gdal.Open(path)
+        _open[path] = open_raster(path)
     return _open[path]
 
 
@@ -99,14 +111,33 @@ def reduced(path, bounds, w, h):
                           resampleAlg="average")
 
 
+def _web_mercator():
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(3857)
+    return srs
+
+
 def source_bbox(path):
-    """Lon/lat bounds of a raster in EPSG:4326 or EPSG:3857, from its geotransform (gdalinfo's
-    WGS 84 extent turns a Web Mercator edge at -180° into +180°)."""
-    ds = gdal.Open(path)
+    """Lon/lat bounds of a raster. In EPSG:4326 or EPSG:3857: from its geotransform (gdalinfo's
+    WGS 84 extent turns a Web Mercator edge at -180° into +180°). In another projection (UTM: an
+    orthophoto): the box around its four edges, each followed in steps."""
+    ds = open_raster(path)
     gt, w, h = ds.GetGeoTransform(), ds.RasterXSize, ds.RasterYSize
     x0, x1 = gt[0], gt[0] + w * gt[1]
     y1, y0 = gt[3], gt[3] + h * gt[5]
     srs = ds.GetSpatialRef()
+    if srs is not None and srs.IsProjected() and not srs.IsSame(_web_mercator()):
+        dst = osr.SpatialReference()
+        dst.ImportFromEPSG(4326)
+        src = srs.Clone()
+        for r in (src, dst):
+            r.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        to = osr.CoordinateTransformation(src, dst)
+        n = 20
+        edge = [(px, py) for i in range(n + 1) for px, py in ((i * w / n, 0), (i * w / n, h), (0, i * h / n), (w, i * h / n))]
+        pts = [to.TransformPoint(gt[0] + px * gt[1] + py * gt[2], gt[3] + px * gt[4] + py * gt[5])[:2] for px, py in edge]
+        lons, lats = [p[0] for p in pts], [p[1] for p in pts]
+        return max(-180.0, min(lons)), max(-90.0, min(lats)), min(180.0, max(lons)), min(90.0, max(lats))
     if srs is not None and srs.IsProjected():
         lon = lambda x: x / ORIGIN * 180
         lat = lambda y: math.degrees(math.atan(math.sinh(y / ORIGIN * math.pi)))
@@ -234,10 +265,12 @@ def _block(job):
     return out
 
 
-def write(out, sources, outline_path, minzoom, maxzoom, warp, encode, meta, jobs, mask=False):
+def write(out, sources, outline_path, minzoom, maxzoom, warp, encode, meta, jobs, mask=False, between=None):
     """sources: raster paths, one per part. warp(src, z, bounds_3857, width, height) -> (array, valid
     mask); encode(tile_array, tile_valid) -> bytes. meta: metadata rows besides format/zoom/bounds.
-    mask: rasterise the outline into each block (needs outline_path)."""
+    mask: rasterise the outline into each block (needs outline_path). between: called after each
+    block; when it raises (imagery.py: the drive is nearly full), the writing stops with that error
+    and the half-written file is removed."""
     _cfg.update(warp=warp, encode=encode, outline=outline_path, mask=bool(mask and outline_path))
     outline = read_outline(outline_path) if outline_path else None
     job_list, boxes = [], []
@@ -269,13 +302,24 @@ def write(out, sources, outline_path, minzoom, maxzoom, warp, encode, meta, jobs
     print(f"  {len(job_list)} blocks of up to {BLOCK} x {BLOCK} tiles, zoom {minzoom}-{maxzoom}, "
           f"{buildmem.said(wanted, jobs, cache)}", flush=True)
     t0, done, tiles = time.time(), 0, 0
-    for rows in run(_block, job_list, jobs, cache):
-        db.executemany("INSERT INTO tiles VALUES (?, ?, ?, ?)", rows)
-        done += 1
-        tiles += len(rows)
-        if done % 50 == 0 or done == len(job_list):
-            db.commit()
-            print(f"  {done}/{len(job_list)} blocks, {tiles:,} tiles, {time.time() - t0:.0f} s", flush=True)
+    blocks = run(_block, job_list, jobs, cache)
+    try:
+        for rows in blocks:
+            db.executemany("INSERT INTO tiles VALUES (?, ?, ?, ?)", rows)
+            done += 1
+            tiles += len(rows)
+            if done % 50 == 0 or done == len(job_list):
+                db.commit()
+                print(f"  {done}/{len(job_list)} blocks, {tiles:,} tiles, {time.time() - t0:.0f} s", flush=True)
+            if between:
+                between()
+    except BaseException:
+        blocks.close()                       # the worker processes end with the blocks they are in
+        db.close()
+        for left in (tmp, tmp + "-journal"):
+            if os.path.exists(left):
+                os.remove(left)
+        raise
     if outline is not None:
         w, e, s, n = outline.GetEnvelope()
     else:

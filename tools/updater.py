@@ -298,7 +298,7 @@ def describe(state, status, version=None, blocked=None, installed=True):
             "dirty": message, "diverged": message, "not_clone": message, "detached": message, "no_upstream": message,
             "origin": "The server could not reach origin, so it cannot tell whether there is anything new. Nothing was changed. "
                       "Check the server's internet connection, then press Update Now again.",
-            "build_running": "A map build or Free Up Storage is running. Nothing was changed. Press Update Now again when it has finished.",
+            "build_running": "A map build, an aerial imagery change or Free Up Storage is running. Nothing was changed. Press Update Now again when it has finished.",
             "merge": "The new files could not be brought in, so nothing was installed. Press Update Now again; if it fails again, update by hand on the server.",
             "installer": "The new software was brought in, but the installer did not finish, so some services may still run the old software. "
                          "Fix what the log below says, then press Update Now again: it runs the installer again.",
@@ -328,7 +328,7 @@ def installer_command(cfg):
 
 
 def take_lock(cfg):
-    """The build lock (the one builds and Free Up Storage hold): the open file, or None while held.
+    """The build lock (the one builds, aerial imagery changes and Free Up Storage hold): the open file, or None while held.
     Opened without following a link, and never chmod-ed: a flock needs no write access, and the file is
     made with the mode the Map Builder's user needs when it is not there yet."""
     flags = getattr(os, "O_NOFOLLOW", 0)
@@ -371,9 +371,9 @@ def run(cfg, command=None):
     write_status(cfg, state="running", step="Starting", started=time.time(), finished=None, message="", **{"from": None, "to": None})
     lock = take_lock(cfg)
     if lock is None:
-        say("A map build, or Free Up Storage, holds the build lock.")
+        say("A map build, an aerial imagery change or Free Up Storage holds the build lock.")
         log.close()
-        return finish("failed", "A map build or Free Up Storage is running. Update when it has finished.", "build_running")
+        return finish("failed", "A map build, an aerial imagery change or Free Up Storage is running. Update when it has finished.", "build_running")
     try:
         try:
             home = pwd.getpwnam(cfg.owner).pw_dir

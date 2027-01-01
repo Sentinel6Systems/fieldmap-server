@@ -21,15 +21,15 @@ DATA_DIR="$(build_setting FIELDMAP_DATA "$REPO_DIR/data")"
 
 # One build at a time on a data folder: every script that uses this file holds
 # data/admin/build.lock while it runs (the scripts it starts, and its tool container,
-# share the lock). The Map Builder takes it too, for a build and for Free Up Storage,
-# so neither deletes or rewrites files that a build started here is using.
+# share the lock). The Map Builder takes it too, for a build, for a change of the aerial imagery
+# and for Free Up Storage, so none of them deletes or rewrites files that a script started here is using.
 if [ -z "${IN_TOOLS:-}" ] && [ -z "${FIELDMAP_BUILD_LOCKED:-}" ]; then
     mkdir -p "$DATA_DIR/admin" 2>/dev/null || true
     # Reading is enough to lock: the file may belong to the user the Map Builder runs as.
     if { exec 9>>"$DATA_DIR/admin/build.lock"; } 2>/dev/null || { exec 9<"$DATA_DIR/admin/build.lock"; } 2>/dev/null; then
         chmod 666 "$DATA_DIR/admin/build.lock" 2>/dev/null || true
         if ! flock -n 9; then
-            echo "Error: another build, or Free Up Storage in the Map Builder, is using $DATA_DIR." >&2
+            echo "Error: another build, an aerial imagery change, or Free Up Storage in the Map Builder, is using $DATA_DIR." >&2
             echo "Wait until it has finished, then run this again." >&2
             exit 1
         fi

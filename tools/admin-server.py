@@ -20,11 +20,32 @@ ADMIN_PORT is set). It serves admin/ (the page), ui/ (the look every page shares
   POST /api/update     press Update Now: touch the request file (the body is not read)
   GET  /api/log?from=N the build's output from byte N
   POST /api/login      {pin} -> a session cookie (only when ADMIN_PIN is set)
+  GET  /api/imagery    Aerial Imagery: the orthophotos in the imagery layer, the files that wait for their import,
+                       the unfinished uploads, the running or last imagery job
+  GET  /api/imagery/log?from=N      the imagery job's output from byte N
+  GET  /api/imagery/upload/<name>   how much of an upload the server has      -> {offset, done, other}
+  PUT  /api/imagery/upload/<name>?offset=N&total=BYTES   one part of an orthophoto (the body is its bytes)
+  POST /api/imagery/discard   delete an upload, finished or not    {file, token}
+  POST /api/imagery/import    start the import of a file           {file, name, date}
+  POST /api/imagery/remove    take one orthophoto out of the layer {id}
+  POST /api/imagery/date      change a flight date                 {id, date}
+  POST /api/imagery/rebuild   make the imagery layer again         {}
+  POST /api/imagery/rename    change a name (at once, not a job)   {id, name}
+  POST /api/imagery/cancel    stop the running imagery job
 
 A build writes a region file (data/admin/region.env) and runs
 scripts/build-region.sh --staged with it: the new files replace the old ones together, when
 every step has finished, and the tile server is then restarted. The build runs as its own
 process (this file's "run-job"), so it carries on if the page or this server is closed.
+
+Aerial Imagery (scripts/imagery.sh, tools/imagery.py): an orthophoto comes in as an upload in parts of
+8 MB, or a person copies it to data/imagery/incoming/. An upload is one sender's: the first part gets a
+random token (and the file's size is kept with it, beside the part), and only requests that carry the
+token add to the part, learn how far it is, or delete it while it is arriving. Import, remove, a new flight date and rebuild
+each run scripts/imagery.sh as a job of their own (this file's "run-imagery-job"), with the build
+lock, so a map build and an imagery job never run together; the tile server is restarted after each.
+The imagery job has its own record and log (data/admin/imagery-job.json, imagery.log): the record of
+the last map build stays as it is. A new name is written at once, with the build lock held.
 
 Pi mode (a machine with less than 8 GB of RAM, or PI_MODE=yes in .env; see scripts/lib.sh):
 the build stays within BUILD_MEMORY (3072m), uses the 30 m elevation data only and leaves
@@ -36,8 +57,13 @@ the page warns about it, and /api/build then needs pause_ok.
 The page is open to whoever can reach it, as the tile server and the print tool are: it is
 meant for a network you trust. Whoever can open it can start a build that takes days and
 replaces the maps; ADMIN_PIN=<code> makes it ask for that code first, and ADMIN_HOST=127.0.0.1
-keeps it to the device itself. Requests only choose from the bundled region list and fixed
-options: nothing a browser sends reaches a command line as text.
+keeps it to the device itself. A build request only chooses from the bundled region list and fixed
+options: nothing of it reaches a command line as text. Aerial Imagery gives scripts/imagery.sh four
+things a browser sent, each as one argument of its own, never through a shell, and none of them can
+be read as an option: the name of a file that is in data/imagery/incoming (letters, digits, "-", "_"
+and "." only, not "-" or "." first, ending in .tif or .tiff; given with its folder), the id of an
+orthophoto (12 hex digits, and in the list), a flight date (checked as YEAR-MONTH-DAY) and, for an
+import, the orthophoto's name (at most 80 characters, no control characters), only as --name=<text>.
 
 Software Update (update.html, tools/updater.py) is the one thing here that ends in root running a
 program, so it is built to take nothing from a request: the POST only touches data/admin/update-request.
@@ -45,6 +71,8 @@ systemd (fieldmap-update.path) then starts fieldmap-update.service, which runs a
 updater.py (scripts/update-setup.sh) with the clone, its owner and the data folder fixed in it.
 docs/how-it-works.md has the whole path.
 """
+import contextlib
+import datetime
 import fcntl
 import glob
 import hashlib
@@ -66,7 +94,7 @@ import threading
 import time
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -408,6 +436,8 @@ def folder_gb(path):
 # sources, elevation cells, outlines), the working files of the terrain steps, Planetiler's
 # temporary files and the finished steps of a build that did not finish. Free Up Storage on the
 # page deletes them; the maps do not change, and the next build downloads its data again.
+# Nothing of data/imagery is in it: the orthophotos' own files cannot be downloaded again, and an
+# upload (finished or not) is deleted only by its own Discard (POST /api/imagery/discard).
 CLEANUP = ("sources", "cache", "tmp", "incoming")
 # The planet filtered for the world layer (build-world.sh): deleted too, but making it again
 # means downloading the whole planet. The page says so.
@@ -487,15 +517,10 @@ def clean_up():
 
 def start_cleanup():
     """Free Up Storage, on its own thread with the build lock held. Call with LOCK held."""
-    job = job_status()
-    if (job and job["state"] == "running") or CLEANING["running"]:
-        raise BadRequest("A build is in progress. Delete the downloaded data when it is complete.")
-    if update_busy():
-        raise BadRequest("A software update is running. Delete the downloaded data when it has finished.")
+    refuse_if_busy("Delete the downloaded data when it has finished.")
     lock = build_lock()
     if lock is None:
-        raise BadRequest("A build started on the server's command line is in progress. "
-                         "Delete the downloaded data when it is complete.")
+        raise BadRequest(COMMAND_LINE + " Delete the downloaded data when it has finished.")
     CLEANING.update(running=True, failed=[])
 
     def run():
@@ -707,15 +732,15 @@ def region_file(regions, options):
 
 # ---------- the build ----------
 
-def is_build_process(pid):
-    """True when pid is this file's "run-job" process. A pid alone is not enough: after a
-    reboot the number may belong to any other program."""
+def is_build_process(pid, what="run-job"):
+    """True when pid is this file's "run-job" process (or, with what, its "run-imagery-job"). A pid
+    alone is not enough: after a reboot the number may belong to any other program."""
     if not isinstance(pid, int) or pid <= 0:
         return False
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             args = f.read().split(b"\0")
-        return any(a.endswith(b"admin-server.py") for a in args) and b"run-job" in args
+        return any(a.endswith(b"admin-server.py") for a in args) and what.encode() in args
     except OSError:
         return False
 
@@ -740,11 +765,19 @@ def job_status():
 
 
 _steps = {"job": None, "offset": 0, "rest": b"", "done": [], "current": None}
+# The two readers of a job's log (log_steps, imagery_progress) keep how far they have read. Requests
+# come on threads of their own: one at a time reads on, or two would count the same bytes twice.
+LOG_READ = threading.Lock()
 
 
 def log_steps(job_started):
     """The steps the log has finished and the one it is in: build-region.sh prints
     "=== step ===" and "=== step finished". Only what was added since the last call is read."""
+    with LOG_READ:
+        return _log_steps(job_started)
+
+
+def _log_steps(job_started):
     s = _steps
     if s["job"] != job_started:
         s.update(job=job_started, offset=0, rest=b"", done=[], current=None)
@@ -823,9 +856,7 @@ def run_job():
         # the containers they started, which do not stop by themselves.
         if child and child.poll() is None:
             os.killpg(child.pid, signal.SIGTERM)
-        ids = docker("ps", "-q", "--filter", f"label={LABEL}").stdout.split()
-        if ids:
-            docker("kill", *ids)
+        stop_containers()
         finish("cancelled", "Build canceled. The current maps did not change. "
                             "The server keeps the completed parts; start the same build again to resume.")
 
@@ -879,9 +910,9 @@ def run_job():
     # The scripts on the machine itself at low priority too (the containers they start get a
     # low CPU weight, scripts/lib.sh): the page, the tile server and the rest come first.
     os.nice(10)
-    child = subprocess.Popen([os.path.join(ROOT, "scripts", "build-region.sh"), "--staged",
-                              os.path.relpath(REGION_FILE, ROOT), *steps], cwd=ROOT, env=env, start_new_session=True,
-                             pass_fds=(lock.fileno(),))
+    with cancel_waits():
+        child = start_script([os.path.join(ROOT, "scripts", "build-region.sh"), "--staged",
+                              os.path.relpath(REGION_FILE, ROOT), *steps], env, lock)
     code = child.wait()
     if code == 0:
         swapped.append(True)
@@ -894,6 +925,52 @@ def run_job():
         state[k] = {"regions": request["regions"], "names": request["names"], "built": int(time.time()),
                     "options": request["options"], "mtime": layer_mtime(k)}
     write_json(STATE, state)
+    if not restart_tileserver():
+        finish("done", "The new maps are installed, but the map server did not restart. "
+                       "On the server, run: docker compose up -d")
+    finish("done", "The new maps are installed and available now.")
+
+
+@contextlib.contextmanager
+def cancel_waits():
+    """While a job starts its script: a Cancel (SIGTERM) that arrives now is held back until the job
+    knows the script's process. Its stop() would else find no script to stop, and say "canceled"
+    while the script runs on."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+
+
+def start_script(argv, env, lock):
+    """Starts a job's script in a session of its own, with the build lock's open file. Call inside
+    cancel_waits(); the script itself hears SIGTERM from its first moment."""
+    return subprocess.Popen(argv, cwd=ROOT, env=env, start_new_session=True, pass_fds=(lock.fileno(),),
+                            preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM}))
+
+
+def stop_containers(looks=20, quiet=6):
+    """Kills the containers a job started (LABEL) until none is left: one that is only starting when
+    the job is stopped shows a moment later, so this looks every half second, up to `looks` times,
+    and ends when `quiet` looks in a row found none. True when none is left."""
+    none = 0
+    for _ in range(looks):
+        ids = docker("ps", "-q", "--filter", f"label={LABEL}").stdout.split()
+        if ids:
+            docker("kill", *ids)
+            none = 0
+        else:
+            none += 1
+            if none >= quiet:
+                return True
+        time.sleep(0.5)
+    return False
+
+
+def restart_tileserver():
+    """Restarts the tile server, which reads its files (and their areas and zooms) at its start only.
+    For a job's own process: it writes to the job's log. True when the tile server restarted."""
     print("\nRestarting the map server so that it reads the new files.", flush=True)
     if docker("ps", "-aq", "--filter", "name=^tileserver$").stdout.strip():
         r = docker("restart", "tileserver")
@@ -901,20 +978,21 @@ def run_job():
         pi = os.path.join(ROOT, "docker-compose.pi.yml")
         r = docker("compose", *(["-f", pi] if os.path.exists(pi) else []), "up", "-d", cwd=ROOT)
     print(r.stdout, flush=True)
-    if r.returncode != 0:
-        finish("done", "The new maps are installed, but the map server did not restart. "
-                       "On the server, run: docker compose up -d")
-    finish("done", "The new maps are installed and available now.")
+    return r.returncode == 0
 
 
 def cancel_build():
-    job = job_status()
+    cancel_job(job_status())
+
+
+def cancel_job(job, what="run-job"):
+    """Stops the running job of this record (a build's, or with what the imagery job's)."""
     if not job or job["state"] != "running":
         return
     open(CANCEL, "w").close()
-    # Only a build that is listening for it: a signal sent earlier would end it without
+    # Only a job that is listening for it: a signal sent earlier would end it without
     # tidying up, and an unknown process is never signalled.
-    if job.get("ready") and is_build_process(job.get("pid")):
+    if job.get("ready") and is_build_process(job.get("pid"), what):
         os.kill(job["pid"], signal.SIGTERM)
 
 
@@ -1086,7 +1164,8 @@ def status():
     base = DATA if os.path.isdir(DATA) else ROOT
     usage = shutil.disk_usage(base)
     return {"free_gb": round(usage.free / 1024 ** 3, 1), "total_gb": round(usage.total / 1024 ** 3, 1),
-            "layers": layers_status(), "job": job_status(), "docker": shutil.which("docker") is not None,
+            "layers": layers_status(), "job": job_status(), "imagery_job": imagery_job_status(),
+            "docker": shutil.which("docker") is not None,
             "languages": LANGUAGES, "web_port": web_port(), "detail_km": DETAIL_KM,
             "osm_ages": osm_ages(), "osm_refresh_days": OSM_REFRESH_DAYS,
             "pi": pi_mode(), "ram_gb": round(ram_gb(), 1), "memory_gb": build_memory_gb(), "reserve_gb": reserve_gb(),
@@ -1102,6 +1181,680 @@ def web_port():
         return 80
 
 
+# ---------- one thing at a time ----------
+
+COMMAND_LINE = "A build or an imagery change started on the server's command line is in progress."
+
+
+def busy(update=True, lock=True):
+    """What runs now, as one plain sentence; None when nothing does. A map build, an imagery job, Free Up
+    Storage, a software update and a script on the command line (the build lock) never run together:
+    each start asks this first, with LOCK held. update=False leaves the software update out (for
+    the update's own question). lock=False leaves the build lock out, for a page that asks every few
+    seconds: to look at the lock is to take it for a moment, and a job that starts just then does not get it."""
+    job = job_status()
+    if job and job["state"] == "running":
+        return "A map build is in progress."
+    job = imagery_job_status()
+    if job and job["state"] == "running":
+        return "The aerial imagery is being updated."
+    if CLEANING["running"]:
+        return "Free Up Storage is deleting files."
+    if update and update_busy():
+        return "A software update is running."
+    if lock and build_locked():
+        return COMMAND_LINE
+    return None
+
+
+def refuse_if_busy(then):
+    """Raises BadRequest with what runs now, and `then`: what the person can do when it has finished."""
+    why = busy()
+    if why:
+        raise BadRequest(f"{why} {then}")
+
+
+# ---------- Aerial Imagery ----------
+
+# tools/imagery.py keeps these (see its first lines): the list of the orthophotos, the folder where
+# a file waits for its import, and the layer the tile server reads.
+IMAGERY = os.path.join(DATA, "imagery")
+IMAGERY_INCOMING = os.path.join(IMAGERY, "incoming")
+IMAGERY_INDEX = os.path.join(IMAGERY, "index.json")
+IMAGERY_LAYER = os.path.join(DATA, "imagery.mbtiles")
+# The imagery job's own record and log: the last map build's record (JOB, LOG) stays as it is.
+IMAGERY_JOB, IMAGERY_LOG = (os.path.join(ADMIN, n) for n in ("imagery-job.json", "imagery.log"))
+IMAGERY_RUN = "run-imagery-job"      # this file's argument for the job's process
+# A file name the page may send: it goes into an address and, for an import, to scripts/imagery.sh.
+ORTHOPHOTO = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\.tiff?", re.I)
+FILE_NAME_RULE = ("The file name can have letters, digits, \"-\", \"_\" and \".\" only, and must end in .tif or .tiff. "
+                  "Rename the file, then try again.")
+FILE_GONE = "This file is not in the server's import folder anymore. Reload the page."
+UPLOAD_PATH = "/api/imagery/upload/"
+PART_MB = 8                          # the size of the parts the page sends
+PART_MAX = 16 << 20                  # the largest part taken (the web front's limit too)
+# A file someone copies into the folder by hand shows there from its first byte. It counts as
+# complete when nothing was written to it for this many seconds.
+COPY_QUIET_S = 5
+UPLOADS = threading.Lock()           # one part at a time: two senders must not write one file
+UPLOADING = {"file": None}           # the file whose part is being written now
+UPLOADED = {}                        # files this server finished itself, each with its upload's token: complete at once, with no wait
+UPLOAD_TOKEN = "X-Upload-Token"      # the header that carries an upload's token
+# A whole part must arrive at this many bytes a second at least (and has a minute in any case): a
+# sender that stalls, or sends a byte now and then, does not hold the upload for ever.
+PART_MIN_RATE = 16 << 10
+# An unfinished upload that got a part within this many seconds is arriving: only its own page deletes it.
+UPLOAD_QUIET_S = 60
+NOT_THIS_UPLOAD = ("This upload cannot continue: the server does not have it anymore, or has another upload of a file "
+                   "with this name. Delete the unfinished upload under Ready to Import when it has stopped, "
+                   "or rename your file, then start again.")
+GB = 1024 ** 3
+SPARE = 200 << 20                    # room an import has besides what it is counted to need (tools/imagery.py)
+IMAGERY_DONE = {"import": "The orthophoto is in the imagery layer.",
+                "remove": "The orthophoto is removed from the imagery layer.",
+                "date": "The flight date is changed.", "rebuild": "The imagery layer is made again."}
+
+
+def max_upload_gb():
+    """The largest orthophoto taken as an upload (IMAGERY_MAX_UPLOAD_GB, 20)."""
+    try:
+        return max(0.0, float(setting("IMAGERY_MAX_UPLOAD_GB", "20")))
+    except ValueError:
+        return 20.0
+
+
+def free_space(need, what):
+    """Raises BadRequest, in plain words, when the drive does not have `need` bytes besides the reserve.
+    One rule with scripts/imagery.sh and tools/imagery.py (need_room): an import needs 3 times the
+    file's size and SPARE, an upload the bytes that are still to come as well."""
+    free, keep = shutil.disk_usage(DATA if os.path.isdir(DATA) else ROOT).free, reserve_gb()
+    if free - keep * GB < need:
+        kept = f", and {keep:g} GB must stay free for the system" if keep else ""
+        raise BadRequest(f"Not enough free storage. {what} about {need / GB:.1f} GB{kept}, but only {free / GB:.1f} GB is free.")
+
+
+def imagery_items():
+    """The orthophotos in the imagery layer, as tools/imagery.py lists them (data/imagery/index.json), from
+    bottom to top: the oldest flight first; on one date, the earlier import first. Read from the file
+    itself: tools/imagery.py needs GDAL and runs in the tools container only."""
+    index = read_json(IMAGERY_INDEX, {})
+    items = index.get("items") if isinstance(index, dict) else None
+    items = [i for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)] if isinstance(items, list) else []
+    return sorted(items, key=lambda i: (str(i.get("date")), i.get("imported") or 0, i["id"]))
+
+
+def imagery_in_step(items):
+    """True when imagery.mbtiles was made from these orthophotos: it keeps their list in its metadata
+    (in_step in tools/imagery.py). False after a run that was killed between the layer and the list;
+    the next run of scripts/imagery.sh then makes the layer again."""
+    if not os.path.exists(IMAGERY_LAYER):
+        return not items
+    try:
+        db = sqlite3.connect(f"file:{IMAGERY_LAYER}?mode=ro", uri=True)
+        row = db.execute("SELECT value FROM metadata WHERE name = 'fieldmap_items'").fetchone()
+        db.close()
+    except sqlite3.Error:
+        return False
+    return (row[0] if row else "[]") == json.dumps([[i["id"], i.get("date"), i.get("imported")] for i in items])
+
+
+def imagery_incoming():
+    """What is in data/imagery/incoming: the files ready for their import, and the unfinished uploads
+    (<name>.part). A file that is still being copied in by hand is in neither (COPY_QUIET_S)."""
+    ready, uploads, now = [], [], time.time()
+    try:
+        names = sorted(os.listdir(IMAGERY_INCOMING))
+    except OSError:
+        names = []
+    for name in names:
+        path = os.path.join(IMAGERY_INCOMING, name)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        if not os.path.isfile(path) or os.path.islink(path):
+            continue
+        if name.endswith(".part") and ORTHOPHOTO.fullmatch(name[:-5]):
+            uploads.append({"file": name[:-5], "bytes": st.st_size})
+        elif name.lower().endswith((".tif", ".tiff")) and (name in UPLOADED or now - st.st_mtime >= COPY_QUIET_S):
+            # name_ok false: copied in by hand under a name the page cannot use; the page says to rename it.
+            ready.append({"file": name, "bytes": st.st_size, "name_ok": bool(ORTHOPHOTO.fullmatch(name))})
+    return ready, uploads
+
+
+def imagery_status():
+    """GET /api/imagery: all the Aerial Imagery section of the page shows. "busy": what runs now (busy), so
+    that the page can say why its buttons wait; a script on the command line is told at the press only.
+    Nothing here looks at the build lock (see busy): the page asks every few seconds."""
+    items, job = imagery_items(), imagery_job_status()
+    ready, uploads = imagery_incoming()
+    in_step = imagery_in_step(items)
+    # No alarm while a job is at work on the layer: the layer is written first and the list a moment later.
+    if not in_step and job and job["state"] == "running":
+        in_step = True
+    try:
+        size = os.path.getsize(IMAGERY_LAYER) if items else 0      # with no orthophotos: an empty file
+    except OSError:
+        size = 0
+    free = shutil.disk_usage(DATA if os.path.isdir(DATA) else ROOT).free
+    return {"items": list(reversed(items)), "incoming": ready, "uploads": uploads, "uploading": UPLOADING["file"],
+            "bytes": size, "in_step": in_step, "busy": busy(lock=False), "free_gb": round(free / GB, 2),
+            "max_upload_gb": max_upload_gb(), "part_mb": PART_MB, "job": job}
+
+
+def map_imagery():
+    """The orthophotos for the map (GET /api/mapdata, open to all), the newest on top first: the id, the name,
+    the flight date, the bounds and the outline of each, and nothing else of the list (the name of the
+    uploaded file and the sizes stay here). Read at each call: an import shows at once."""
+    return [{k: i.get(k) for k in ("id", "name", "date", "bounds", "outline")} for i in reversed(imagery_items())]
+
+
+# ---- the upload
+
+def upload_mark(name):
+    """What the server keeps of an unfinished upload: {"token", "total"}, in <name>.part.json beside the
+    part, so that a restart of this service does not lose it. None when there is none."""
+    mark = read_json(os.path.join(IMAGERY_INCOMING, name + ".part.json"), None)
+    if isinstance(mark, dict) and isinstance(mark.get("token"), str) and mark["token"] and isinstance(mark.get("total"), int):
+        return mark
+    return None
+
+
+def own_upload(name, token, total=None):
+    """True when `token` is the one of the unfinished upload of this name (and `total` its size)."""
+    mark = upload_mark(name)
+    return bool(mark and isinstance(token, str) and secrets.compare_digest(mark["token"].encode(), token.encode())
+                and (total is None or mark["total"] == total))
+
+
+def forget_upload(name):
+    try:
+        os.remove(os.path.join(IMAGERY_INCOMING, name + ".part.json"))
+    except OSError:
+        pass
+
+
+def upload_state(name, token=""):
+    """GET /api/imagery/upload/<name>, with the upload's token in the header X-Upload-Token: the bytes
+    the server has of this upload, and whether it is complete. "other": what the server has under
+    this name is not the upload of this token (no token: every unfinished or finished file is another's)."""
+    if not ORTHOPHOTO.fullmatch(name):
+        raise BadRequest(FILE_NAME_RULE)
+    try:
+        have = os.path.getsize(os.path.join(IMAGERY_INCOMING, name + ".part"))
+    except OSError:
+        have = 0
+    done = os.path.isfile(os.path.join(IMAGERY_INCOMING, name))
+    other = (not token or UPLOADED.get(name) != token) if done else have > 0 and not own_upload(name, token)
+    return {"offset": have, "done": done, "other": other}
+
+
+def put_part(name, query, n, rfile, token=""):
+    """One part of an upload: n bytes from rfile, added to data/imagery/incoming/<name>.part at `offset`;
+    the part that reaches `total` makes it <name>. Gives (status code, answer, bytes of the part not
+    read). Everything is checked before the first byte is read.
+
+    One upload is one sender's. The part at offset 0, when the server has nothing of this name, starts
+    it: the server makes a random token, keeps it with `total` (upload_mark) and gives it in the answer.
+    Every later part carries it (X-Upload-Token). A part with the token at the wrong place gets 409
+    with the offset the server has, so a broken upload carries on from there. A part with another
+    token, none, or another total gets 409 with "error" and "other": it is not to be carried on."""
+    if not ORTHOPHOTO.fullmatch(name):
+        raise BadRequest(FILE_NAME_RULE)
+    if n < 0:
+        return 411, {"error": "The upload did not give its length."}, n
+    if not 1 <= n <= PART_MAX:
+        return 413, {"error": f"One part of an upload can have {PART_MAX >> 20} MB at most."}, n
+    offset, total = (int(query.get(k, [""])[0]) for k in ("offset", "total"))
+    if offset < 0 or total < 1 or offset + n > total:
+        raise BadRequest("The parts of this upload do not fit its size. Start the upload again.")
+    limit = max_upload_gb()
+    if total > limit * GB:
+        return 413, {"error": f"This file is larger than {limit:g} GB, the largest upload (IMAGERY_MAX_UPLOAD_GB). "
+                              "Copy it to the server's import folder, data/imagery/incoming."}, n
+    if not UPLOADS.acquire(blocking=False):
+        raise BadRequest("Another upload is in progress. Start this one when it is complete.")
+    try:
+        part = os.path.join(IMAGERY_INCOMING, name + ".part")
+        try:
+            os.makedirs(IMAGERY_INCOMING, exist_ok=True)
+            others = os.listdir(IMAGERY_INCOMING)
+        except OSError:
+            raise BadRequest("The server could not save the upload. Check the owner of the data folder.")
+        # Also a name that differs in its capitals only: on some drives that is the same file.
+        for other in others:
+            if other != name + ".part" and other.lower() in (name.lower(), name.lower() + ".part"):
+                raise BadRequest(f"The server already has a file with this name ({other}). "
+                                 "Import it or delete it under Ready to Import, or rename your file.")
+        have = os.path.getsize(part) if os.path.isfile(part) else 0
+        first = offset == 0 and have == 0        # an empty part is nobody's: whoever sends its first bytes starts the upload
+        if not first and not own_upload(name, token, total):
+            return 409, {"error": NOT_THIS_UPLOAD, "other": True}, n
+        if offset != have:
+            return 409, {"offset": have}, n
+        # At every part, for the bytes that are still to come: the drive fills from other work too.
+        # At the first also the import: the tiles two times (tools/imagery.py checks that part again).
+        if first:
+            free_space(4 * total + SPARE, "The upload and its import need")
+        else:
+            free_space(total - offset, "The rest of the upload needs")
+        UPLOADING["file"] = name
+        try:
+            if first:
+                token = secrets.token_urlsafe(16)
+                write_json(part + ".json", {"token": token, "total": total})
+            fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o644)
+        except OSError:
+            raise BadRequest("The server could not save the upload. Check the owner of the data folder.")
+        left, full, slow = n, False, False
+        # The whole part has a time limit, and each read gives what has arrived (read1): a read that
+        # waits for all its bytes would start the connection's own limit again with every byte.
+        limit = time.monotonic() + max(60, n / PART_MIN_RATE)
+        try:
+            while left:
+                if time.monotonic() > limit:
+                    slow = True
+                    break
+                try:
+                    data = rfile.read1(min(65536, left))
+                except OSError:
+                    data = b""                   # the sender has gone, or sent nothing for a minute
+                if not data:
+                    break
+                try:
+                    view = memoryview(data)
+                    while view:
+                        view = view[os.write(fd, view):]
+                except OSError:
+                    full = True
+                    left -= len(data)
+                    break
+                left -= len(data)
+            if left or full:
+                os.ftruncate(fd, offset)         # half a part never counts: the next try starts at its first byte
+                if full:
+                    return 400, {"error": "The server could not save the upload. Is its drive full?"}, left
+                if slow:
+                    # Nothing more is read: the connection is closed with the answer (do_PUT).
+                    return 400, {"error": "A part of the upload did not arrive in time: the connection is too slow, or it stopped. "
+                                          "Select the same file again. The upload continues from where it stopped."}, -1
+                return 400, {"error": "The upload stopped before the end of a part."}, 0
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        answer = {"ok": True, "offset": offset + n, **({"token": token} if first else {})}
+        if offset + n < total:
+            return 200, answer, 0
+        os.replace(part, os.path.join(IMAGERY_INCOMING, name))
+        forget_upload(name)
+        UPLOADED[name] = token
+        return 200, {**answer, "done": True}, 0
+    finally:
+        UPLOADING["file"] = None
+        UPLOADS.release()
+
+
+# ---- what the page asks for
+
+def imagery_item(ident):
+    """The orthophoto with this id; BadRequest when it is not an id, or not in the list."""
+    ident = str(ident or "")
+    if re.fullmatch(r"[0-9a-f]{12}", ident):
+        for item in imagery_items():
+            if item["id"] == ident:
+                return item
+    raise BadRequest("This orthophoto is not in the imagery layer anymore. Reload the page.")
+
+
+def imagery_name(text):
+    """A name as tools/imagery.py keeps it: one line, 80 characters at most. Not "-" first, so that it
+    is never read as an option, and no control characters."""
+    name = " ".join(str(text or "").split())[:80].strip()
+    if not name:
+        raise BadRequest("The name is empty.")
+    if name.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        raise BadRequest("The name cannot start with \"-\" or have control characters.")
+    return name
+
+
+def imagery_date(text):
+    text = str(text or "").strip()
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            raise ValueError
+        return datetime.date.fromisoformat(text).isoformat()
+    except ValueError:
+        raise BadRequest("The flight date must be written as YEAR-MONTH-DAY, for example 2026-05-01.")
+
+
+def imagery_file(name):
+    """The path of a file in data/imagery/incoming that the page named; BadRequest when it is not there."""
+    name = str(name or "")
+    base = name[:-5] if name.endswith(".part") else name
+    path = os.path.join(IMAGERY_INCOMING, name)
+    if not ORTHOPHOTO.fullmatch(base) or os.path.islink(path) or not os.path.isfile(path):
+        raise BadRequest(FILE_GONE)
+    return path
+
+
+def write_imagery_index(index):
+    """As write_index in tools/imagery.py: the whole file, on the drive, then in place at once."""
+    with open(IMAGERY_INDEX + ".tmp", "w") as f:
+        json.dump(index, f, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(IMAGERY_INDEX + ".tmp", IMAGERY_INDEX)
+
+
+def rename_imagery(ident, name):
+    """A new name, written at once: the name is in the list and in the orthophoto's own entry, not in the tiles, so no job and no
+    restart of the tile server. With the build lock, which scripts/imagery.sh holds when it writes the list."""
+    refuse_if_busy("Change the name when it has finished.")
+    lock = build_lock()
+    if lock is None:
+        raise BadRequest(COMMAND_LINE + " Change the name when it has finished.")
+    try:
+        index = read_json(IMAGERY_INDEX, {})
+        for item in index.get("items", []):
+            if item.get("id") == ident:
+                item["name"] = name
+                break
+        else:
+            raise BadRequest("This orthophoto is not in the imagery layer anymore. Reload the page.")
+        try:
+            write_imagery_index(index)
+        except OSError:
+            raise BadRequest("The server could not save the name. Check the owner of the data folder.")
+        # Also in the orthophoto's own file, from which "imagery.sh rebuild" makes a lost list again
+        # (tools/imagery.py, keep_entry).
+        try:
+            db = sqlite3.connect(f"file:{os.path.join(IMAGERY, 'items', ident + '.mbtiles')}?mode=rw", uri=True, timeout=10)
+            db.execute("DELETE FROM metadata WHERE name = 'fieldmap_item'")
+            db.execute("INSERT INTO metadata VALUES ('fieldmap_item', ?)", (json.dumps(item),))
+            db.commit()
+            db.close()
+        except sqlite3.Error:
+            pass
+    finally:
+        lock.close()
+
+
+def imagery_post(what, body):
+    """POST /api/imagery/<what>: the answer, or None for an address that is not one. Everything a job
+    gets is checked here, before anything starts. Call with LOCK held."""
+    job = imagery_job_status()
+    if what == "cancel":
+        cancel_job(job, IMAGERY_RUN)
+        return {"ok": True}
+    if what == "discard":
+        path = imagery_file(body.get("file"))
+        name = os.path.basename(path)
+        if name.endswith(".part"):
+            if UPLOADING["file"] == name[:-5]:
+                raise BadRequest("This file is being uploaded. Press Cancel Upload first.")
+            # An upload that is arriving is deleted by its own page only ("token"); one that has stopped,
+            # or has no bytes yet (its first part broke, and no page has its token), by anyone.
+            if (os.path.getsize(path) and not own_upload(name[:-5], body.get("token"))
+                    and time.time() - os.path.getmtime(path) < UPLOAD_QUIET_S):
+                raise BadRequest("This upload is in progress from another page. You can delete it when it has stopped for one minute.")
+        else:
+            if job and job["state"] == "running" and job["request"].get("file") == name:
+                raise BadRequest("This file is being imported. Cancel the import first.")
+            # Nothing of this page runs, but the build lock is held: scripts/imagery.sh on the command
+            # line may be importing this very file. A press, not a poll: it may look at the lock.
+            if not busy(lock=False) and build_locked():
+                raise BadRequest(COMMAND_LINE + " Delete the file when it has finished.")
+        try:
+            os.remove(path)
+        except OSError:
+            raise BadRequest("The server could not delete the file. Check the owner of the data folder.")
+        if name.endswith(".part"):
+            forget_upload(name[:-5])
+        UPLOADED.pop(name, None)
+        return {"ok": True}
+    if what == "rename":
+        item, name = imagery_item(body.get("id")), imagery_name(body.get("name"))
+        rename_imagery(item["id"], name)
+        return {"ok": True, "name": name}
+    if what == "import":
+        path = imagery_file(body.get("file"))
+        file = os.path.basename(path)
+        if file.endswith(".part"):
+            raise BadRequest(FILE_GONE)
+        if file not in UPLOADED and time.time() - os.path.getmtime(path) < COPY_QUIET_S:
+            raise BadRequest("This file is still being copied to the server. Import it when the copy is complete.")
+        # Both may be empty: the importer then takes the file's name, and the date the file itself carries.
+        name = imagery_name(body["name"]) if str(body.get("name") or "").strip() else ""
+        date = imagery_date(body["date"]) if str(body.get("date") or "").strip() else ""
+        request, label = {"file": file, "name": name, "date": date}, name or file
+    elif what == "remove":
+        item = imagery_item(body.get("id"))
+        request, label = {"id": item["id"]}, item.get("name") or ""
+    elif what == "date":
+        item = imagery_item(body.get("id"))
+        request, label = {"id": item["id"], "date": imagery_date(body.get("date"))}, item.get("name") or ""
+    elif what == "rebuild":
+        request, label = {}, ""
+    else:
+        return None
+    refuse_if_busy("Try again when it has finished.")
+    if not shutil.which("docker"):
+        raise BadRequest("Docker is not installed on the server. Aerial Imagery requires Docker.")
+    if what == "import":
+        # As tools/imagery.py counts (the tiles two times, with room): refused here at once, not by a job.
+        free_space(3 * os.path.getsize(path) + SPARE, "The import needs")
+    start_imagery(what, label, request)
+    return {"ok": True}
+
+
+# ---- the imagery job
+
+def imagery_command(action, request):
+    """The arguments of scripts/imagery.sh for a job. Each value was checked by imagery_post and is one
+    argument: the file with its folder (never a bare name, which could be a file elsewhere), the
+    name only behind --name=."""
+    if action == "import":
+        args = ["import", os.path.join(IMAGERY_INCOMING, request["file"])]
+        if request.get("name"):
+            args.append("--name=" + request["name"])
+        if request.get("date"):
+            args.append("--date=" + request["date"])
+        return args
+    if action == "remove":
+        return ["remove", request["id"]]
+    if action == "date":
+        return ["date", request["id"], request["date"]]
+    return ["rebuild"]
+
+
+def start_imagery(action, label, request):
+    """Starts an imagery job as its own process, as start_build does. label: the orthophoto's name, for the page."""
+    os.makedirs(ADMIN, exist_ok=True)
+    if os.path.exists(CANCEL):
+        os.remove(CANCEL)
+    # "started" with its thousandths: two short jobs within one second are still two logs (imagery_progress).
+    job = {"state": "running", "pid": None, "started": round(time.time(), 3), "action": action, "label": label,
+           "request": request}
+    write_json(IMAGERY_JOB, job)
+    with open(IMAGERY_LOG, "w") as log:
+        proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), IMAGERY_RUN], cwd=ROOT, stdout=log,
+                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    job["pid"] = proc.pid
+    write_json(IMAGERY_JOB, job)
+
+
+def imagery_job_status():
+    """The running or last imagery job (None before the first): its record, with how far its log says it is."""
+    job = read_json(IMAGERY_JOB, None)
+    if not job:
+        return None
+    # Not yet "ready": its process may still be starting, and has no command line of its own to show for a moment.
+    starting = not job.get("ready") and time.time() - job.get("started", 0) < 30
+    if job["state"] == "running" and not starting and not is_build_process(job.get("pid"), IMAGERY_RUN):
+        job.update(state="failed", message="The work on the aerial imagery stopped unexpectedly. Was the server shut down? "
+                                           "The next change of the aerial imagery checks the imagery layer first, and repairs it.")
+        write_json(IMAGERY_JOB, job)
+        # It may have been killed while it wrote the layer: take that back now, not at the next change only.
+        threading.Thread(target=settle_idle, daemon=True).start()
+    job["progress"] = imagery_progress(job["started"])
+    job["log_size"] = _imagery_log["offset"]
+    return job
+
+
+_imagery_log = {"job": None, "offset": 0, "rest": b"", "step": None, "done": None, "total": None}
+IMAGERY_STEP = re.compile(r"Step (\d+)/(\d+)")
+IMAGERY_BLOCKS = re.compile(r"\s*(\d+)/(\d+) blocks")
+
+
+def imagery_progress(job_started):
+    """How far the log says an import is: tools/imagery.py prints "Step 1/2", then "N/M blocks" as the
+    tiles are written (tools/tilewriter.py), then "Step 2/2". Only what was added since the last call
+    is read. None for what the log has not said (the other jobs print no steps)."""
+    with LOG_READ:
+        return _imagery_progress(job_started)
+
+
+def _imagery_progress(job_started):
+    s = _imagery_log
+    if s["job"] != job_started:
+        s.update(job=job_started, offset=0, rest=b"", step=None, done=None, total=None)
+    try:
+        with open(IMAGERY_LOG, "rb") as f:
+            f.seek(s["offset"])
+            data = f.read()
+    except OSError:
+        data = b""
+    s["offset"] += len(data)
+    lines = (s["rest"] + data).split(b"\n")
+    s["rest"] = lines.pop()[-4096:]
+    for line in lines:
+        text = line.decode("utf-8", "replace")
+        m = IMAGERY_STEP.match(text)
+        if m:
+            s.update(step=int(m.group(1)), done=None, total=None)
+            continue
+        m = IMAGERY_BLOCKS.match(text)
+        if m:
+            s.update(done=int(m.group(1)), total=int(m.group(2)))
+    return {"step": s["step"], "steps": 2, "done": s["done"], "total": s["total"]}
+
+
+def settle_layer():
+    """When the importer was killed while it wrote imagery.mbtiles, SQLite's journal stays beside the
+    file, and SQLite takes the half-written change back the next time the file is opened for writing.
+    The tile server only reads the file (a read-only folder) and cannot do that itself: until then it
+    cannot read the layer at all. So it is done here: after a job that was stopped or failed (once
+    its containers have gone), before a job starts, and when nobody is at work on the layer
+    (settle_idle). tools/imagery.py does the same at the start of each run (settle). Call with the
+    build lock held. True when there was a journal."""
+    hot = os.path.exists(IMAGERY_LAYER + "-journal")
+    try:
+        db = sqlite3.connect(f"file:{IMAGERY_LAYER}?mode=rw", uri=True, timeout=10)
+        db.execute("SELECT count(*) FROM metadata").fetchone()
+        db.close()
+        # A journal that is still there held nothing to take back, and SQLite leaves it (tools/imagery.py, settle).
+        if os.path.exists(IMAGERY_LAYER + "-journal"):
+            os.remove(IMAGERY_LAYER + "-journal")
+    except (sqlite3.Error, OSError):
+        pass
+    return hot
+
+
+def settle_idle():
+    """settle_layer for a layer nobody is at work on: at the start of this service (the server was
+    shut down in the middle of a change) and for a job whose process is gone. With the build lock; when
+    another holds it, that one is at work on the layer and settles it itself. The tile server, which
+    could not read the layer until now, is restarted."""
+    lock = build_lock()
+    if lock is None:
+        return
+    try:
+        hot = settle_layer()
+    finally:
+        lock.close()
+    if hot and shutil.which("docker"):
+        restart_tileserver()
+
+
+def run_imagery_job():
+    """The imagery job itself (the "run-imagery-job" process): scripts/imagery.sh, then the tile server.
+    The services of FIELDMAP_PAUSE_UNITS are not stopped for it."""
+    job = read_json(IMAGERY_JOB, {})
+    action, request = job["action"], job["request"]
+    child = None
+    ending = []                        # set once imagery.sh has finished, or a Cancel is being handled: nothing is left to stop
+
+    def layer_file():
+        try:
+            st = os.stat(IMAGERY_LAYER)
+            return st.st_ino, st.st_mtime_ns, st.st_size
+        except OSError:
+            return None
+
+    def shown(message):
+        """After a job that did not finish: the script may have changed the layer all the same, or put
+        a new file in its place (it repairs the layer before it looks at the request). The tile
+        server then still has the old one: restart it. Gives the message, with what did not work."""
+        if layer_file() == before or restart_tileserver():
+            return message
+        return message + " But the map server did not restart. On the server, run: docker compose up -d"
+
+    def stop(*_):
+        if ending:
+            return
+        ending.append(True)            # a second Cancel does not interrupt this
+        # Canceled: the script first, then the container it started, which does not stop by itself.
+        if child and child.poll() is None:
+            os.killpg(child.pid, signal.SIGTERM)
+        if not stop_containers():
+            finish("failed", "Cancel did not stop the work: its container is still running on the server. "
+                             "Restart the server, then check the list of the orthophotos.")
+        settle_layer()
+        finish("cancelled", shown("Canceled. The list shows what the imagery layer holds now."))
+
+    def finish(state, message):
+        job.update(state=state, message=message, finished=int(time.time()))
+        write_json(IMAGERY_JOB, job)
+        sys.exit(0)
+
+    print(f"Map Builder: aerial imagery, {action}{' of ' + job['label'] if job.get('label') else ''}", flush=True)
+    # The build lock first, as a map build: imagery.sh shares it (the environment and the open file below).
+    lock = build_lock()
+    if lock is None:
+        finish("failed", "It did not start: a build or an imagery change, started on the server's command line, "
+                         "is in progress. The imagery layer did not change. Try again when it has finished.")
+    if pi_mode() and build_memory_gb():
+        print(f"Pi mode: at most {build_memory_gb():g} GB of RAM for this.", flush=True)
+    # The layer's file as the tile server has it now; then what an earlier run that was killed left half-written.
+    before = layer_file()
+    settle_layer()
+    signal.signal(signal.SIGTERM, stop)
+    job["pid"] = os.getpid()
+    job["ready"] = True
+    write_json(IMAGERY_JOB, job)
+    if os.path.exists(CANCEL):             # Cancel was pressed before this process could hear it
+        stop()
+    # IMAGERY_NO_HINT: imagery.sh then does not say "restart the tile server"; that is done below.
+    env = dict(os.environ, FIELDMAP_BUILD_LOCKED="1", IMAGERY_NO_HINT="1")
+    os.nice(10)
+    with cancel_waits():
+        child = start_script([os.path.join(ROOT, "scripts", "imagery.sh"), *imagery_command(action, request)], env, lock)
+    code = child.wait()
+    ending.append(True)
+    if code != 0:
+        stop_containers(quiet=1)           # none is left after the script, as a rule
+        settle_layer()
+        # Exit code 2: the importer refused (not an orthophoto, no such id...) and said why in one line.
+        said = []
+        if code == 2:
+            with open(IMAGERY_LOG, errors="replace") as f:
+                said = re.findall(r"^Error: (.+)$", f.read(), re.M)
+        finish("failed", shown(said[-1] if said else "It failed. The log shows the error. The list shows what the imagery layer holds now."))
+    if not restart_tileserver():
+        finish("done", IMAGERY_DONE[action] + " But the map server did not restart. On the server, run: docker compose up -d")
+    finish("done", IMAGERY_DONE[action])
+
+
 # ---------- Software Update ----------
 
 # When this page last touched the request file (a run that has not started yet shows as "requested").
@@ -1112,14 +1865,11 @@ def update_config():
     return updater.Config(ROOT, pwd.getpwuid(os.stat(ROOT).st_uid).pw_name, DATA, drop=[])
 
 
-def update_building():
-    """Why an update cannot start now (a build or Free Up Storage holds the build lock), or None."""
-    job = job_status()
-    if (job and job["state"] == "running") or CLEANING["running"]:
-        return "A map build, or Free Up Storage, is running. Update when it has finished."
-    if build_locked():
-        return "A build started on the server's command line is running. Update when it has finished."
-    return None
+def update_building(lock=True):
+    """Why an update cannot start now (a build, an imagery job or Free Up Storage holds the build lock), or None.
+    lock=False: without a look at the build lock itself, for the page's poll (see busy)."""
+    why = busy(update=False, lock=lock)
+    return why and why + " Update when it has finished."
 
 
 def update_busy():
@@ -1127,7 +1877,9 @@ def update_busy():
     return updater.busy(updater.state_of(update_config(), UPDATE_REQUESTED["at"])[0])
 
 
-def update_status():
+def update_status(lock=True):
+    """lock=False for GET /api/update, which the page asks every few seconds: a script on the command
+    line is then told at the press only (start_update asks with the lock)."""
     cfg = update_config()
     git = updater.Git(ROOT)
     state, run = updater.state_of(cfg, UPDATE_REQUESTED["at"])
@@ -1150,7 +1902,7 @@ def update_status():
     elif out["busy"]:
         blocked = None
     else:
-        blocked = out["problem"] or update_building()
+        blocked = out["problem"] or update_building(lock)
     out["blocked"] = blocked
     out["can_start"] = out["installed"] and bool(out["version"]) and not out["busy"] and blocked is None
     # The one result area of the page: its icon's kind, heading, sentence, and whether the log is open.
@@ -1206,11 +1958,16 @@ class Handler(BaseHTTPRequestHandler):
         jar = cookies.SimpleCookie(self.headers.get("Cookie", ""))
         return "fm_admin" in jar and jar["fm_admin"].value in SESSIONS
 
+    def same_origin(self, strict=False):
+        # Only this page's own requests: no other site as the sender. strict (an upload): the sender
+        # must say where the request came from, as a browser always does for a PUT.
+        origin = self.headers.get("Origin")
+        if (origin or strict) and urlparse(origin or "").netloc != self.headers.get("Host"):
+            raise BadRequest("This request did not come from the Map Builder page.")
+
     def body(self):
         # Only this page's own requests: a JSON body, and no other site as the sender.
-        origin = self.headers.get("Origin")
-        if origin and urlparse(origin).netloc != self.headers.get("Host"):
-            raise BadRequest("This request did not come from the Map Builder page.")
+        self.same_origin()
         if "application/json" not in self.headers.get("Content-Type", ""):
             raise BadRequest("Expected JSON.")
         n = int(self.headers.get("Content-Length", 0))
@@ -1225,7 +1982,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == "/api/mapdata":
             return self.send(200, {"layers": map_data(), "regions": built_regions(), "areas": layer_areas(),
-                                  "first": first_visit()})     # open, like the map: only what the layers hold
+                                  "first": first_visit(), "imagery": map_imagery()})     # open, like the map: only what the layers hold
         if url.path == "/api/status":
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})
@@ -1241,8 +1998,19 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/update":
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})
-            return self.send(200, update_status())
-        if url.path == "/api/log":
+            return self.send(200, update_status(lock=False))
+        if url.path == "/api/imagery":
+            if not self.signed_in():
+                return self.send(401, {"error": "pin"})
+            return self.send(200, imagery_status())
+        if url.path.startswith(UPLOAD_PATH):
+            if not self.signed_in():
+                return self.send(401, {"error": "pin"})
+            try:
+                return self.send(200, upload_state(unquote(url.path[len(UPLOAD_PATH):]), self.headers.get(UPLOAD_TOKEN) or ""))
+            except BadRequest as e:
+                return self.send(400, {"error": str(e)})
+        if url.path in ("/api/log", "/api/imagery/log"):
             if not self.signed_in():
                 return self.send(401, {"error": "pin"})
             try:
@@ -1250,7 +2018,7 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 start = 0
             try:
-                with open(LOG, "rb") as f:
+                with open(LOG if url.path == "/api/log" else IMAGERY_LOG, "rb") as f:
                     f.seek(start)
                     text = f.read(200_000)
             except OSError:
@@ -1296,22 +2064,18 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     start_update()
                 return self.send(200, {"ok": True})
+            if url.path.startswith("/api/imagery/"):
+                with LOCK:
+                    answer = imagery_post(url.path[len("/api/imagery/"):], body)
+                if answer is not None:
+                    return self.send(200, answer)
             if url.path in ("/api/estimate", "/api/build"):
                 regions, layers, options = check_selection(body)
                 est = estimate(regions, layers, options)
                 if url.path == "/api/estimate":
                     return self.send(200, est)
                 with LOCK:
-                    job = job_status()
-                    if job and job["state"] == "running":
-                        raise BadRequest("A build is already in progress.")
-                    if CLEANING["running"]:
-                        raise BadRequest("Free Up Storage is deleting files. Start the build when it has finished.")
-                    if update_busy():
-                        raise BadRequest("A software update is running. Start the build when it has finished.")
-                    if build_locked():
-                        raise BadRequest("A build started on the server's command line is in progress. "
-                                         "Start this build when it is complete.")
+                    refuse_if_busy("Start the build when it has finished.")
                     if not shutil.which("docker"):
                         raise BadRequest("Docker is not installed on the server. The build requires Docker.")
                     check_build(est, body)
@@ -1322,6 +2086,47 @@ class Handler(BaseHTTPRequestHandler):
             self.send(400, {"error": str(e)})
         except ValueError:
             self.send(400, {"error": "The server could not read the request."})
+
+    def do_PUT(self):
+        """One part of an orthophoto: PUT /api/imagery/upload/<name>?offset=N&total=BYTES, after the first
+        part with the upload's token in X-Upload-Token (put_part)."""
+        url = urlparse(self.path)
+        conn = getattr(self, "connection", None)        # the tests' handler has none
+        if conn is not None:
+            conn.settimeout(60)                         # a sender that stalls does not hold the upload for ever
+        try:
+            left = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            left = -1
+        try:
+            if not url.path.startswith(UPLOAD_PATH):
+                code, answer = 404, {"error": "not found"}
+            else:
+                self.same_origin(strict=True)
+                if not self.signed_in():
+                    code, answer = 401, {"error": "pin"}
+                else:
+                    code, answer, left = put_part(unquote(url.path[len(UPLOAD_PATH):]), parse_qs(url.query), left, self.rfile,
+                                                  self.headers.get(UPLOAD_TOKEN) or "")
+        except BadRequest as e:
+            code, answer = 400, {"error": str(e)}
+        except ValueError:
+            code, answer = 400, {"error": "The server could not read the request."}
+        # What is left of a refused part is read first, and dropped: the web front passes a part on
+        # as it arrives, and gives an error of its own when the answer comes before the part's end.
+        # For a minute at most; a part that was too slow is not read on at all.
+        limit = time.monotonic() + 60
+        try:
+            while 0 < left <= PART_MAX and time.monotonic() < limit:
+                data = self.rfile.read1(min(65536, left))
+                if not data:
+                    break
+                left -= len(data)
+            if left:
+                self.close_connection = True            # the rest of the part is not a next request
+            self.send(code, answer)
+        except OSError:
+            pass                                        # the sender has gone
 
 
 LOCK = threading.Lock()
@@ -1355,6 +2160,8 @@ def serve():
     job = job_status()
     if not job or job["state"] != "running":
         restore_services()
+    # An imagery change that the last shutdown cut off: see settle_idle.
+    threading.Thread(target=settle_idle, daemon=True).start()
     print("Map Builder: http://<server address>/mapadmin/", flush=True)
     port = os.environ.get("ADMIN_PORT") or os.environ.get("PORT")
     if port:
@@ -1378,5 +2185,7 @@ if __name__ == "__main__":
         serve()
     elif sys.argv[1:] == ["run-job"]:
         run_job()
+    elif sys.argv[1:] == [IMAGERY_RUN]:
+        run_imagery_job()
     else:
         sys.exit(__doc__)

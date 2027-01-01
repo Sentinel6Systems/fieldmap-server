@@ -152,7 +152,7 @@ tfoot td { font-weight: 600; border-bottom: 0; }
 .steps li.now::before { border-color: var(--sig); border-top-color: transparent; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .steps li.now::before { animation: none; border-top-color: var(--sig); } }
-#log { background: var(--bg); color: var(--ink); border: 1px solid var(--line); padding: 12px; max-height: 380px; overflow: auto;
+#log, #imagery-log { background: var(--bg); color: var(--ink); border: 1px solid var(--line); padding: 12px; max-height: 380px; overflow: auto;
   font: 13px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; }
 dialog { max-width: 560px; width: calc(100% - 32px); padding: 20px; }
 dialog ul { padding-left: 20px; }
@@ -180,6 +180,22 @@ dialog ul { padding-left: 20px; }
 .notice.warn { border-left-color: var(--warn); }
 .notice.warn h3 { color: var(--warn); }
 .notice p { margin: 4px 0; }
+
+/* Aerial Imagery (imagery.js) */
+input[type=date] { font: inherit; color: var(--ink); min-height: var(--ctl-h); border: 1px solid var(--edge); border-radius: 0;
+  background: var(--bg); padding: 0 12px; }
+#imagery-new { max-width: 460px; }
+#imagery-upload .meter { margin-top: 12px; }
+#imagery-job .row { margin: 8px 0; }
+#imagery-ready li { flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 8px 6px 8px 10px; }
+#imagery-ready .name { flex: 1 1 200px; align-self: center; overflow-wrap: anywhere; }
+#imagery-ready label { flex: 1 1 150px; margin: 0; font-size: 13px; }
+#imagery-ready input { min-height: 34px; width: 100%; }
+.wide-table { overflow-x: auto; }
+#imagery-table td { white-space: nowrap; }
+#imagery-table td:first-child { white-space: normal; overflow-wrap: anywhere; min-width: 160px; }
+#imagery-table button, #imagery-table .button { min-height: 34px; padding: 3px 10px; font-size: 14px; margin-left: 6px; }
+#imagery-table input { min-height: 34px; width: auto; max-width: 240px; }
 
 /* Software Update (update.html) */
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 8px 0 12px; }

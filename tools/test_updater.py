@@ -320,7 +320,7 @@ class DescribeTest(RepoTest):
         self.assertIn("Update it by hand on the server.", cases["diverged"]["sentence"])
         self.assertEqual("The server could not reach origin, so it cannot tell whether there is anything new. Nothing was changed. "
                          "Check the server's internet connection, then press Update Now again.", cases["origin"]["sentence"])
-        self.assertEqual("A map build or Free Up Storage is running. Nothing was changed. Press Update Now again when it has finished.",
+        self.assertEqual("A map build, an aerial imagery change or Free Up Storage is running. Nothing was changed. Press Update Now again when it has finished.",
                          cases["build"]["sentence"])
         self.assertIn("installer did not finish", cases["installer"]["sentence"])
         self.assertIn("press Update Now again: it runs the installer again", cases["installer"]["sentence"])

@@ -44,14 +44,18 @@ const ticked = new Set(JSON.parse(localStorage.getItem("ticked") || JSON.stringi
 // ---------- talking to the server ----------
 
 // Paths are relative: the page is served as /mapadmin/ by the web front, or at / on its own port.
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+async function api(path, body, headers = {}) {
+  const r = await fetch(path, body === undefined ? { headers } : {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
   if (r.status === 401) { showLogin(); throw new Error("pin"); }
   if (!r.ok) throw new Error(data.error || "The server did not respond. Check that the Map Builder service is running on the server.");
   return data;
 }
+
+// Where the map is: beside this page when it is /mapadmin/ on the web front; else on the web front's own port.
+const mapBase = () => location.pathname.startsWith("/mapadmin") ? location.origin
+  : `${location.protocol}//${location.hostname}${!status || status.web_port === 80 ? "" : ":" + status.web_port}`;
 
 function showLogin() {
   $("login").hidden = false;
@@ -605,8 +609,9 @@ async function refresh() {
     el("td", { textContent: i.temp_gb ? gb(i.temp_gb) : "–" }), el("td", { textContent: hours(i.hours) })));
   $("space-total").textContent = gb(maps + source);
   $("time-total").textContent = hours(e.hours);
-  $("start").disabled = !e.ok;
-  $("start-why").textContent = e.ok ? "" : e.memory_problem ? "Not enough RAM on this server for this build." : "Not enough free storage for this build.";
+  $("start").disabled = !e.ok || imageryRunning();
+  $("start-why").textContent = imageryRunning() ? "The aerial imagery is being updated. Start the build when it has finished."
+    : e.ok ? "" : e.memory_problem ? "Not enough RAM on this server for this build." : "Not enough free storage for this build.";
 }
 
 // ---------- step 4: start ----------
@@ -704,6 +709,7 @@ function drawJob() {
   $("progress").hidden = !show;
   // In step 4 once the card of the last build is closed: one of the two buttons at a time.
   $("repeat-last").hidden = $("repeat-what").hidden = !job || show;
+  $("repeat").disabled = $("repeat-last").disabled = imageryRunning();
   if (job && !show) $("repeat-what").textContent = `Last build${{ failed: " (failed)", cancelled: " (canceled)" }[job.state] || ""}: ${job.request.names.join(", ")}, ${day(job.started)}.`;
   $("chooser").hidden = !!(job && job.state === "running");
   if (!show) return;
@@ -733,11 +739,8 @@ function drawJob() {
   $("repeat").title = job.state === "done" ? "Uses the same regions, layers, and options. Asks before the build starts."
     : status.staged ? "Uses the same regions, layers, and options. The build continues from where it stopped."
     : "Uses the same regions, layers, and options. The build starts from the beginning.";
-  // Beside the map when this page is /mapadmin/ on the web front; else on its own port.
-  const base = location.pathname.startsWith("/mapadmin") ? location.origin
-    : `${location.protocol}//${location.hostname}${status.web_port === 80 ? "" : ":" + status.web_port}`;
   $("open-map").hidden = job.state !== "done";
-  $("open-map").href = `${base}/map/`;
+  $("open-map").href = `${mapBase()}/map/`;
   if (job.state === "failed") $("details").open = true;
   // A new build: show its last 200 kB, where a failure is explained, not its beginning.
   if (logFor !== job.started) {
@@ -766,6 +769,9 @@ $("cancel").onclick = async () => {
   poll();
 };
 $("again").onclick = () => { dismissed = String(status.job.started); sessionStorage.setItem("dismissed", dismissed); drawJob(); refresh(); };
+
+// True while an import or another change of the aerial imagery runs (imagery.js): no build starts beside it.
+const imageryRunning = () => !!(status && status.imagery_job && status.imagery_job.state === "running");
 
 // The services a build stops to free RAM (FIELDMAP_PAUSE_UNITS on the server).
 const pausing = () => (status && status.pause ? status.pause.services : []);
@@ -827,7 +833,7 @@ function drawFirstVisit(view) {
     ? `Now: zoom ${view.zoom}, latitude ${view.lat}, longitude ${view.lng}.`
     : "Now: the map opens on the regions that were built.";
   $("first-visit-open").hidden = $("first-visit-clear").hidden = !view;
-  if (view) $("first-visit-open").href = `../map/#${view.zoom}/${view.lat}/${view.lng}`;
+  if (view) $("first-visit-open").href = `${mapBase()}/map/#${view.zoom}/${view.lat}/${view.lng}`;
 }
 async function loadFirstVisit() {
   try { drawFirstVisit((await api("api/first-visit")).view); } catch { /* signed out, or no answer */ }
@@ -848,7 +854,7 @@ $("first-visit-save").onclick = () => changeFirstVisit({ address: $("first-visit
 $("first-visit-address").onkeydown = (e) => { if (e.key === "Enter") $("first-visit-save").click(); };
 $("first-visit-clear").onclick = () => changeFirstVisit({ clear: true }, "The map opens on the regions that were built.");
 
-let wasRunning = false;
+let wasRunning = false, wasImagery = false;
 async function poll() {
   try { status = await api("api/status"); } catch { return; }
   drawDisk();
@@ -859,7 +865,9 @@ async function poll() {
   // Space freed or taken on the device by something else (a build from the command line): the
   // estimate and Free Up Storage follow.
   else if (!running && estimate && Math.abs(status.free_gb - estimate.free_gb) >= 1) { refresh(); if (cleanup && !cleanup.running) loadCleanup(); }
+  if (wasImagery !== imageryRunning()) refresh();            // step 4 waits for an imagery job, and its free space changes
   wasRunning = running;
+  wasImagery = imageryRunning();
 }
 
 async function start() {
@@ -892,6 +900,7 @@ async function start() {
   drawServer();
   drawJob();
   wasRunning = !!(status.job && status.job.state === "running");
+  wasImagery = imageryRunning();
   refresh();
   loadCleanup();
   loadFirstVisit();

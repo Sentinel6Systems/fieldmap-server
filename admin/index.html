@@ -223,6 +223,79 @@
 </section>
 
 </div>
+
+<!-- Aerial Imagery (imagery.js): outside the build steps, so that it stays in view while a build runs -->
+<section class="card" id="imagery">
+  <h2>Aerial Imagery</h2>
+  <p>Import orthophotos (GeoTIFF files, as WebODM makes them from a drone flight) into one imagery layer, which the Aerial map style shows.</p>
+  <p class="error" id="imagery-load-error" role="alert"></p>
+  <div id="imagery-body" hidden>
+    <div class="notice" id="imagery-job" hidden>
+      <h3 id="imagery-job-title"></h3>
+      <p id="imagery-job-text"></p>
+      <p class="quiet" id="imagery-job-note"></p>
+      <div class="row">
+        <button class="danger" id="imagery-cancel" title="Stops the work. The list then shows what the imagery layer holds.">Cancel Import</button>
+        <button id="imagery-close" hidden>Close</button>
+      </div>
+      <details id="imagery-details">
+        <summary>Imagery Log</summary>
+        <pre id="imagery-log" tabindex="0"></pre>
+      </details>
+    </div>
+
+    <div class="row">
+      <input type="file" id="imagery-file" accept=".tif,.tiff" hidden>
+      <button class="primary" id="imagery-pick">Import Orthophoto</button>
+    </div>
+    <p class="quiet">The first import can take several minutes longer: the server prepares its tools first.</p>
+    <p class="quiet" id="imagery-why" hidden></p>
+    <div id="imagery-new" hidden>
+      <p id="imagery-new-file"></p>
+      <label for="imagery-new-name">Name</label>
+      <input id="imagery-new-name" type="text" maxlength="80" autocomplete="off">
+      <label for="imagery-new-date">Flight Date</label>
+      <input id="imagery-new-date" type="date">
+      <p class="quiet">Empty: the date in the file.</p>
+      <div class="row">
+        <button class="primary" id="imagery-new-start">Import</button>
+        <button id="imagery-new-cancel">Cancel</button>
+      </div>
+    </div>
+    <div id="imagery-upload" hidden>
+      <div class="meter" id="imagery-meter" role="img"><div class="need" id="imagery-meter-done"></div></div>
+      <p id="imagery-upload-text"></p>
+      <div class="row">
+        <button class="danger" id="imagery-upload-cancel" title="Stops the upload and deletes what was uploaded from the server.">Cancel Upload</button>
+      </div>
+    </div>
+    <p class="error" id="imagery-error" role="alert"></p>
+
+    <h3>Ready to Import</h3>
+    <p class="quiet">Files that were uploaded but not imported, and files that a person copied to the server's import folder (data/imagery/incoming). An empty Name: the file name. An empty Flight Date: the date in the file.</p>
+    <ul class="list" id="imagery-ready"></ul>
+
+    <h3>Imported Orthophotos</h3>
+    <p class="quiet" id="imagery-none">No orthophotos imported.</p>
+    <div id="imagery-have" hidden>
+      <p class="quiet">Where orthophotos overlap, the newest Flight Date shows on top. Detail is the ground size of one pixel.</p>
+      <div class="wide-table">
+        <table id="imagery-table">
+          <thead><tr><th>Name</th><th>Flight Date</th><th>Area</th><th title="Ground size of one pixel">Detail</th><th title="Storage used by this orthophoto's own tiles">Size</th><th>Actions</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <p class="error" id="imagery-list-error" role="alert"></p>
+    <p class="quiet" id="imagery-total"></p>
+    <div id="imagery-repair" hidden>
+      <p class="quiet">The imagery layer does not match this list: a change stopped before its end. The next change of the aerial imagery repairs it, or you can do that now.</p>
+      <div class="row">
+        <button id="imagery-rebuild">Rebuild Imagery Layer</button>
+      </div>
+    </div>
+  </div>
+</section>
 </main>
 
 <dialog id="confirm">
@@ -235,5 +308,6 @@
 </dialog>
 
 <script src="app.js"></script>
+<script src="imagery.js"></script>
 </body>
 </html>

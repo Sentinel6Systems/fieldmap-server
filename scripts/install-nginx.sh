@@ -317,6 +317,12 @@ else
         chown -R "$BUILD_USER": "$DATA/admin"
         changed "owner of $DATA/admin: $BUILD_USER"
     fi
+    # Aerial Imagery: the Map Builder writes the uploads to data/imagery/incoming and runs the import.
+    [ -d "$DATA/imagery/incoming" ] || { install -d -m 755 -o "$BUILD_USER" -g "$(id -gn "$BUILD_USER")" "$DATA/imagery" "$DATA/imagery/incoming"; changed "made $DATA/imagery"; }
+    if [ -n "$(find "$DATA/imagery" -maxdepth 0 ! -user "$BUILD_USER")" ]; then
+        chown -R "$BUILD_USER": "$DATA/imagery"
+        changed "owner of $DATA/imagery: $BUILD_USER"
+    fi
     # Stopping and starting the services of FIELDMAP_PAUSE_UNITS during a build (root's part).
     ./scripts/pause-setup.sh "$BUILD_USER"
     unit="$(sed -e "s#/opt/tileserver/data#$DATA#g" -e "s#/opt/tileserver#$REPO#g" -e "s#^User=.*#User=$BUILD_USER#" systemd/fieldmap-admin.service)"

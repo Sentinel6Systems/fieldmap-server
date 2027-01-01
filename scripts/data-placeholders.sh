@@ -2,8 +2,9 @@
 # Make sure every data file the tile server reads exists: the base map, contours and
 # hillshade (so that a new install starts before the first build; the map is then blank),
 # and the optional data/extras.mbtiles (build-extras.sh), data/usdata.mbtiles
-# (build-usdata.sh), data/elevation.mbtiles (build-elevation.sh) and
-# data/hillshade-detail.mbtiles (build-detail.sh).
+# (build-usdata.sh), data/elevation.mbtiles (build-elevation.sh),
+# data/hillshade-detail.mbtiles (build-detail.sh) and the aerial imagery,
+# data/imagery.mbtiles (imagery.sh import).
 # config.json lists them and the print styles read them, and TileServer GL stops at
 # start-up when a listed file is missing. A missing one is written empty: its layers are
 # then simply not drawn, and the print tool hides its Terrain section.
@@ -19,9 +20,10 @@ DATA="${FIELDMAP_DATA:-${DATA:-$REPO_DIR/data}}"
 # data/wmm: the magnetic model from tools/wmm-update.py. data/admin: the map builder's files.
 # data/routing: the app's routing data (build-routing.sh; empty until then, and /routing/
 # answers 404). All are mounted into the web container, which would otherwise make them as root.
-mkdir -p "$DATA/wmm" "$DATA/admin" "$DATA/routing"
+# data/imagery/incoming: where a person copies an orthophoto for its import (imagery.sh).
+mkdir -p "$DATA/wmm" "$DATA/admin" "$DATA/routing" "$DATA/imagery/incoming"
 
-# Arguments: NAME BUILDER (pbf LAYER ... | raster FORMAT ENCODING)
+# Arguments: NAME BUILDER (pbf LAYER ... | raster FORMAT ENCODING [MINZOOM MAXZOOM])
 placeholder() {
     local name="$1" builder="$2"
     local out="$DATA/$name.mbtiles"
@@ -43,8 +45,8 @@ if kind == "pbf":
         ("bounds", "-180,-85.05113,180,85.05113"), ("json", json.dumps({"vector_layers": vl}))])
 else:
     db.executemany("INSERT INTO metadata VALUES (?, ?)", [
-        ("name", "empty placeholder"), ("format", args[0]), ("encoding", args[1]), ("minzoom", "8"),
-        ("maxzoom", "12"), ("bounds", "-180,-85.05113,180,85.05113")])
+        ("name", "empty placeholder"), ("format", args[0]), ("encoding", args[1]), ("minzoom", (args[2:] or ["8"])[0]),
+        ("maxzoom", (args[3:] or ["12"])[0]), ("bounds", "-180,-85.05113,180,85.05113")])
 db.commit()
 PY
     echo "Wrote an empty $out (run $builder for the real layers)."
@@ -57,3 +59,5 @@ placeholder extras build-extras.sh pbf power pipeline barrier tower landmark bui
 placeholder usdata build-usdata.sh pbf obstacle gnis survey_mark protected flood
 placeholder elevation build-elevation.sh raster webp mapbox
 placeholder hillshade-detail build-detail.sh raster webp ""
+# The zooms of an imagery layer with no orthophotos (tools/imagery.py): the tile server reads them at its start.
+placeholder imagery "imagery.sh import, or the Map Builder page," raster webp "" 10 21
