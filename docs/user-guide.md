@@ -11,19 +11,20 @@ with the Fieldmap app. The **local network** is the Wi-Fi or wired network the s
 
 1. [Set up the server](#set-up-the-server)
 2. [Build maps](#build-maps)
-3. [The map](#the-map)
-4. [Markers, arrows and shapes](#markers-arrows-and-shapes)
-5. [Routes](#routes)
-6. [Print a map](#print-a-map)
-7. [Use the terrain tools](#use-the-terrain-tools)
-8. [Install the app and add a device](#install-the-app-and-add-a-device)
-9. [Location sharing](#location-sharing)
-10. [Messages](#messages)
-11. [Push-to-talk](#push-to-talk)
-12. [Remote access](#remote-access)
-13. [Update the server](#update-the-server)
-14. [Back up the server](#back-up-the-server)
-15. [Troubleshooting](#troubleshooting)
+3. [Aerial imagery](#aerial-imagery)
+4. [The map](#the-map)
+5. [Markers, arrows and shapes](#markers-arrows-and-shapes)
+6. [Routes](#routes)
+7. [Print a map](#print-a-map)
+8. [Use the terrain tools](#use-the-terrain-tools)
+9. [Install the app and add a device](#install-the-app-and-add-a-device)
+10. [Location sharing](#location-sharing)
+11. [Messages](#messages)
+12. [Push-to-talk](#push-to-talk)
+13. [Remote access](#remote-access)
+14. [Update the server](#update-the-server)
+15. [Back up the server](#back-up-the-server)
+16. [Troubleshooting](#troubleshooting)
 
 ## Set up the server
 
@@ -87,6 +88,7 @@ After that, the maps work with no internet.
    won't start a build that doesn't fit. It also says how much space the finished maps take, and the downloaded source
    data the server keeps for later builds; **Storage Breakdown** lists each item with a total.
 5. **Build.** Read **Before You Start** and press **Start Build**, then **Start Build** again in **Confirm Build**.
+   **Start Build** waits while the aerial imagery is updated (see [Aerial imagery](#aerial-imagery)).
 
 ### On a Raspberry Pi
 
@@ -125,7 +127,8 @@ build. The maps don't change; the next build downloads its data again. If a buil
 its finished steps, so the same build then starts from the beginning (the button then says **Start Again**). If
 the server has made a World Overview, this also deletes its planet data: a new World Overview, for example in another
 label language, downloads the whole OpenStreetMap planet again. You can't delete them while a build runs, also one
-started on the server's command line.
+started on the server's command line, or while the aerial imagery is updated. It does not delete the aerial imagery,
+or an orthophoto that waits for its import.
 
 **From the command line** you can do the same with a region file:
 
@@ -136,10 +139,151 @@ docker restart tileserver
 
 See [Build scripts](reference.md#build-scripts) for region files and the single-step scripts.
 
+## Aerial imagery
+
+An **orthophoto** is one picture of the ground, made from the photos of a drone flight and put in its true
+position. WebODM, for example, makes one from a flight and saves it as a GeoTIFF file. The server imports
+orthophotos one by one into one imagery layer, and each import adds its area to that layer. The **Aerial** map style
+shows the layer with roads, trails and names on top (see [The Aerial map style](#the-aerial-map-style)).
+
+Aerial imagery needs the Map Builder. An import needs no internet. The first import can take several minutes longer:
+the server prepares its tools first, and on a server that has never built maps that step needs the internet.
+
+### Import an orthophoto
+
+1. In WebODM, download the orthophoto as a GeoTIFF.
+2. Open **Admin** › **Map Builder** and go to **Aerial Imagery**, below the build steps.
+3. Press **Import Orthophoto** and select the file.
+4. Type a **Name**, or keep the one the page made from the file name.
+5. Set the **Flight Date**, or leave it empty: the server then uses the date in the file.
+6. Press **Import**.
+
+The page uploads the file and shows how far the upload is. Keep the page open until the upload is complete. The
+import then starts by itself, in two steps: the server writes the tiles, then adds them to the imagery layer. You can
+close the page during the import; the work continues. **Imagery Log** shows the details. When the import is complete,
+the orthophoto is in the list **Imported Orthophotos**, and the map shows it.
+
+- **The file.** It must be a GeoTIFF with position data and 8-bit color: 3 color bands, or 4 with transparency. The
+  server refuses any other file and says why. The file name must end in `.tif` or `.tiff`. The server keeps the file
+  under a name with letters, digits, `-`, `_` and `.` only: the page changes other characters, and shows the name the
+  server keeps.
+- **Your own copy.** The server does not keep the GeoTIFF. It deletes the uploaded file after a good import. Keep
+  your own copy of the file.
+- **An upload that stopped.** The file goes to the server in parts. If the connection breaks, or the page is closed,
+  the server keeps the parts it has. To continue, press **Import Orthophoto** and select the same file again, in the
+  browser that started the upload: the upload continues from where it stopped. Another browser cannot continue it.
+  **Ready to Import** lists an unfinished upload, with **Delete File** to remove it from the server. One upload runs
+  at a time.
+- **Cancel Upload** stops the upload and deletes what was uploaded from the server.
+- **Cancel Import** stops the import. The imagery layer stays as it was, and the file stays on the server, under
+  **Ready to Import**.
+- **Size.** The largest upload is 20 GB (`IMAGERY_MAX_UPLOAD_GB`, see the
+  [reference](reference.md#aerial-imagery)). For a larger file, use the next section.
+- **Storage.** The page refuses an upload or an import that does not fit on the server, and says how much is
+  needed. An upload with its import needs free storage of about four times the size of the file. The line under the
+  list shows the storage the imagery uses and the free storage on the server.
+
+### Copy a large file to the server
+
+A large file, or a file on a slow connection, does not have to go through the browser:
+
+1. Copy the GeoTIFF into the server's import folder, `<repo-dir>/data/imagery/incoming/`, from a USB drive or over
+   the network:
+
+   ```bash
+   scp <orthophoto.tif> <user>@<server-host>:<repo-dir>/data/imagery/incoming/
+   ```
+
+2. Open **Admin** › **Map Builder** › **Aerial Imagery**. The file is under **Ready to Import**.
+3. Type a **Name** and set the **Flight Date**. An empty Name gives the file name. An empty Flight Date gives the
+   date in the file.
+4. Press **Import** in the file's row.
+
+A file that is still being copied is not in the list. It shows when nothing was written to it for 5 seconds. If the
+file name has characters other than letters, digits, `-`, `_` and `.`, the page says so: rename the file on the
+server. **Delete File** deletes a file that you do not want to import. **Ready to Import** also lists the files that
+were uploaded but not imported, for example after **Cancel Import**.
+
+### Where orthophotos overlap
+
+Each import adds its area to the imagery layer, so the imagery grows flight by flight. Where two orthophotos overlap:
+
+- The orthophoto with the newest **Flight Date** shows on top. On the same date, the later import is on top.
+- The upper orthophoto does not end in a hard line. It fades into the one under it over the last 10 m before its own
+  edge.
+
+So when you fly an area again, import the new orthophoto: it shows where it covers the ground, and the older one
+still shows around it. To change which orthophoto is on top, change its Flight Date with **Edit**.
+
+### Imported orthophotos
+
+The list has one row for each orthophoto, the newest Flight Date first:
+
+| Column | What it shows |
+|---|---|
+| **Name** | The name, with **Rename**. A new name is saved at once. |
+| **Flight Date** | The date, with **Edit**. After **Save**, the server works the overlaps out again, which can take a few minutes. |
+| **Area** | The ground the orthophoto covers, in km² and acres. |
+| **Detail** | The ground size of one pixel, in cm. |
+| **Size** | The storage used by this orthophoto's own tiles. |
+| **Actions** | **Show on Map** opens the map in the Aerial style at the orthophoto. **Remove** takes the orthophoto out of the imagery layer. |
+
+After **Remove**, an older orthophoto under it shows again, and ground that only this orthophoto covered is empty
+again. To get a removed orthophoto back, import its file again.
+
+While the server works on a change, the card shows it at the top, with **Cancel Import** (or **Cancel**) and the
+**Imagery Log**. After a cancel, the list shows what the imagery layer holds.
+
+**One change at a time.** A map build, a change of the aerial imagery, **Free Up Storage** and **Software Update**
+never run together, also when one of them was started on the server's command line. While one runs, the buttons of
+the others wait, and the page says why. For example, **Start Build** waits while the aerial imagery is updated.
+
+**Free Up Storage** does not delete orthophotos, or files that wait under **Ready to Import**.
+
+**If a change stopped before its end,** for example because the server lost power, the card says that the imagery
+layer does not match the list, and shows **Rebuild Imagery Layer**. The next change of the aerial imagery repairs
+the layer by itself, or press the button to repair it now. Nothing is lost: the server keeps each orthophoto's own
+tiles.
+
+### The Aerial map style
+
+On the map, open **Layers** and choose **Aerial** in **Map Style**.
+
+- On the imagery you see the orthophotos. Roads, trails, railways, their names, place names and water names are
+  drawn on top.
+- Outside the imagery you see the ground of the topographic map: hillshade, woodland, land use and water, with the
+  same roads and names. There are no contour lines in this style.
+- The map now zooms in to level 21, in every style. Zoomed in further than the detail of an orthophoto, its picture
+  is enlarged.
+- **Map Features** › **Imagery** › **Orthophotos** hides the orthophotos and shows them again. The other switches
+  work as in the other styles.
+- When the server has orthophotos, **Layers** has the section **Aerial Imagery**. **Imagery Outlines** draws the
+  outline and the name of each orthophoto, in every map style; it is off at first, and on screen only. **Go to
+  Imagery** moves the map to the orthophotos. The section reads the list again each time you open **Layers**, so a
+  new import shows without a reload.
+- A sheet is not printed in the Aerial style: **Print** uses the **Standard** print style (see
+  [Print a map](#print-a-map)).
+- **Tile URLs** lists **Aerial** with the other styles, for ATAK and other apps.
+
+> **Note:** Limits. Without ground control points, an orthophoto can be a few meters away from its true position. Roads
+> and names can then be beside the picture, and two orthophotos may not join exactly. The server does not change
+> the colors of an orthophoto, so flights in different light or seasons look different where they meet; the 10 m
+> fade makes the change softer but does not remove it. Only GeoTIFF files with 8-bit color are imported.
+
+**From the command line** you can do the same:
+
+```bash
+./scripts/imagery.sh import <orthophoto.tif> --name "<name>" --date <YYYY-MM-DD>
+./scripts/imagery.sh list
+docker restart tileserver
+```
+
+See [Aerial imagery](reference.md#aerial-imagery) in the reference for the other commands and the settings.
+
 ## The map
 
-Open **Map**. Drag to move the map, scroll or pinch to zoom, and right-drag or turn two fingers to rotate or tilt
-it. The compass button puts north back at the top. The address in the browser keeps the place and the zoom, so you
+Open **Map**. Drag to move the map, scroll or pinch to zoom (in to level 21), and right-drag or turn two fingers to
+rotate or tilt it. The compass button puts north back at the top. The address in the browser keeps the place and the zoom, so you
 can bookmark it. A link with a place in it always opens there. Without one, the map opens where this browser last
 left it, and the first time on the regions that were built.
 
@@ -169,9 +313,12 @@ browser that already has a last view, or for a link with a place in it.
 
 The panel beside the map has these tabs:
 
-- **Layers**: **Map Style** (for example a light map for the day or a dark one for the night), the **Shared**
+- **Layers**: **Map Style** (for example a light map for the day, a dark one for the night, or **Aerial** for your
+  own aerial imagery), the **Shared**
   switches **Device Locations** and **Shared Markers**, and **Map Features**, which switches parts of the map on or
-  off (woodland, roads, contour lines, grid lines and so on). **Show All Layers** switches everything back on.
+  off (woodland, roads, contour lines, grid lines and so on). **Show All Layers** switches every map feature back on.
+  When the server has aerial imagery, **Aerial Imagery** has **Imagery Outlines** and **Go to Imagery** (see
+  [The Aerial map style](#the-aerial-map-style)); **Show All Layers** leaves **Imagery Outlines** as you set it.
   **Routes** has **Leg Distances on Map**, which puts each leg's distance as a label along its route (on screen only;
   it is on at first).
   Changes apply on screen and on paper. **MGRS Grid Lines** draws the grid on the map too: 100 km, 10 km, 1 km or
@@ -251,12 +398,14 @@ marker's row shows its reference to 10 m.
 **ATAK, WinTAK, iTAK and other map apps** can use the server's maps as an online tile source:
 
 1. In **Layers**, press **Tile URLs**.
-2. Press **Copy** beside the style you want.
+2. Press **Copy** beside the style you want. **Aerial** is in the list when the server has that style.
 3. In the other app, add a custom map source (often called "XYZ", "custom map" or "map source") and paste the
    address.
 
 The addresses work for devices that reach the server the same way your browser does. See
-[Tile addresses](reference.md#tile-addresses-for-tak-and-other-apps) for the address format.
+[Tile addresses](reference.md#tile-addresses-for-tak-and-other-apps) for the address format. These apps keep the
+tiles they loaded: after a new import of aerial imagery, such an app can show the old picture until you clear its
+stored tiles for this map source.
 
 ## Markers, arrows and shapes
 
@@ -396,7 +545,9 @@ Open the **Print** tab in the map's panel. The blue outline on the map is the sh
 
 ### Print one sheet
 
-1. Choose the **Map Style** (in **Layers**), then **Scale**, **Paper** and **Orientation**.
+1. Choose the **Map Style** (in **Layers**), then **Scale**, **Paper** and **Orientation**. The print styles are
+   **Standard** and **USGS Quadrangle**; with another style on screen, such as **Aerial**, the sheet is printed in
+   **Standard**.
 2. Drag the blue outline to the area you want, or tap the map outside it to move the sheet there.
 3. Type a **Title** if you want one, and choose **Quality**: **Standard (200 dpi)** or **High (300 dpi)**, which is
    sharper but slower.
@@ -758,8 +909,8 @@ the installer again.
 
 **Update Now stops, and says so,** when files of the software were changed on the server (it never discards
 changes: save or undo them first), when the server's copy has changes that are not on origin and origin has new ones
-(update it by hand), when origin cannot be reached, or when a map build or **Free Up Storage** is running (and a
-build does not start while an update runs). A second press while an update runs is refused. If an **Access Code**
+(update it by hand), when origin cannot be reached, or when a map build, a change of the aerial imagery or **Free Up
+Storage** is running (and none of these starts while an update runs). A second press while an update runs is refused. If an **Access Code**
 is set, the page asks for it like the Map Builder does.
 
 **The first time, update by hand.** A server gets **Software Update** from the installer, so the update that brings
@@ -778,6 +929,10 @@ git pull --ff-only
 On a server installed beside the machine's own nginx, run `sudo ./scripts/install-nginx.sh` instead. If you
 edited files on the server, run `git stash -u` before `git pull` and `git stash drop` after.
 
+Do not leave the installer out. The update that brings [Aerial imagery](#aerial-imagery), for example, needs it: the
+map server does not start without a new data file that the installer makes, and uploads need new settings of the web
+front (see the [reference](reference.md#an-update-that-brings-aerial-imagery)).
+
 **Maps built on another machine:** copy the `.mbtiles` files into the server's `data/` folder and restart the tile
 server:
 
@@ -795,7 +950,8 @@ Keep a copy of these in `<repo-dir>/data/`:
 
 | What | What it holds | If it is lost |
 |---|---|---|
-| `*.mbtiles` | The maps | Build them again |
+| `*.mbtiles` | The maps | Build them again (`imagery.mbtiles`: see the next line) |
+| `imagery/` | The aerial imagery: each orthophoto's own tiles (`items/`) and their list (`index.json`) | Import every orthophoto again from your own GeoTIFF files. With this folder, `./scripts/imagery.sh rebuild` makes a lost `imagery.mbtiles` again |
 | `remote/` | The server's certificates, the paired devices and the NetBird setup key | Pair every device again |
 | `share/` | Shared items, waiting messages and the mesh radio channel key | Shared items and messages are gone; devices pick up a new channel key |
 | `routing/` | Routing data | Build it again |
@@ -819,6 +975,13 @@ Also keep `.env`, and keep the server's address and any Access Code on paper.
 | A route has dashed straight legs. | No way was found for those legs. Check the server has **Routing Data** for the area, and add points closer together (see [Routes](#routes)). |
 | **Comms** says the server has no messages, or sharing is disabled. | Run the installer again after an update, and enable Location Sharing on the Devices page. |
 | A build stops with a disk space message. | Free some space, or select fewer regions or layers. Starting the same build again resumes it. |
+| An import says **This file is not a GeoTIFF**, that it has no position data, or that it is not 8-bit color. | In WebODM, download the orthophoto again as a GeoTIFF with 8-bit color, not as a picture (PNG or JPEG). |
+| An import says **Not enough free storage**. | Free up storage, or ask the owner to set `IMAGERY_MAX_ZOOM` lower (see the [reference](reference.md#aerial-imagery)). |
+| An upload says that the server's web front did not take a part of the upload. | The server was updated without its installer. Run the installer on the server again (see [Update the server](#update-the-server)). |
+| An upload says that it cannot continue, or that the server has an unfinished upload that this browser did not start. | An upload continues only in the browser that started it. Under **Ready to Import**, press **Delete File** for the unfinished upload when it has stopped for one minute, then start again. |
+| The **Aerial** style shows no orthophotos. | Press **Go to Imagery** in **Layers**, or **Show on Map** in the Map Builder. Check that **Orthophotos** is on in **Map Features**. On a new server, import an orthophoto first. |
+| **Map Style** has no **Aerial**, or the map is blank after an update by hand. | Run the installer on the server: the map server needs a new file that the installer makes (see [Update the server](#update-the-server)). |
+| Roads do not line up with the orthophoto. | An orthophoto without ground control points can be a few meters off. The server does not move it. |
 | The app can't pair. | Enable Remote Connectivity (Admin › Remote Access), then press **Add Device** on Admin › Devices and use the new code within 10 minutes. |
 | The join code is refused. | It is valid for 10 minutes and one device. Press **Add Device** for a new one. After five incorrect codes, the device must wait 10 minutes. |
 | A paired device can't connect from the internet. | Check Remote Connectivity is enabled and read **Connectivity Status**. Bring the device to the local network once so it learns the server's current address and connectivity method. |

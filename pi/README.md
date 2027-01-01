@@ -95,7 +95,8 @@ see [Tile addresses](../docs/reference.md#tile-addresses-for-tak-and-other-apps)
 
 1. **Docker.** `docker.io` and Docker Compose v2, with `pi/docker/daemon.json` (no iptables, no bridge) so Docker never
    touches the machine's firewall; the containers use the machine's network, on 127.0.0.1.
-2. **Data.** Any optional `.mbtiles` file you did not build is written empty by `scripts/data-placeholders.sh`.
+2. **Data.** Any optional `.mbtiles` file you did not build is written empty by `scripts/data-placeholders.sh`,
+   also `imagery.mbtiles` (the aerial imagery), without which the tile server does not start.
    `pi/tileserver/docker-compose.pi.yml` is copied to the repository root and started: the tile server on
    `127.0.0.1:8080` with `--public_url /maps/`, and the route service (built here) on `127.0.0.1:17777`.
 3. **Map.** `cd print && npm ci && node build.mjs`; nginx serves `print/dist` from the clone.
@@ -108,8 +109,14 @@ see [Tile addresses](../docs/reference.md#tile-addresses-for-tak-and-other-apps)
    docker group; `scripts/pause-setup.sh` adds the root helper, its one sudoers rule and the boot unit that stop and
    start the services of `FIELDMAP_PAUSE_UNITS` (see [Builds on a Raspberry Pi](../docs/reference.md#builds-on-a-raspberry-pi)).
    Without the three `.mbtiles` files the install still runs: the map is blank until the first build.
+   For Aerial Imagery, the script makes `imagery/incoming/` in the data folder and gives `imagery/` to
+   `FIELDMAP_BUILD_USER`, which writes the uploads there and runs the imports.
 6. **nginx.** `pi/nginx/maps-nginx.conf`, `mapprinter-nginx.conf`, `routing-nginx.conf` and `mapadmin-nginx.conf`
-   (`/mapadmin/`) into `FIELDMAP_NGINX_DIR`, then `nginx -t` and a reload.
+   (`/mapadmin/`) into `FIELDMAP_NGINX_DIR`, then `nginx -t` and a reload. Aerial Imagery added three locations
+   to them: `/mapadmin/api/imagery/upload/` (parts of an upload, up to 16 MB, passed on as they arrive), and
+   `/maps/data/imagery` and `/maps/styles/aerial/` (answered with `Cache-Control: no-cache`, because the imagery
+   changes with each import). A server that was updated with `git pull` only does not have them: nginx then refuses
+   each part of an upload. Run `install-nginx.sh` again, or use **Software Update**, which runs it.
 7. **Remote access** for the Fieldmap app (see [Remote access](../docs/user-guide.md#remote-access)): `scripts/remote.sh setup`
    adds `pi/nginx/mapremote-nginx.conf`, the `fieldmap-remote`, `fieldmap-share` and `fieldmap-voice` services, the gateway container, and a
    firewall table of its own (`fieldmap_guard`). `sudo REMOTE=no ./scripts/install-nginx.sh` leaves remote access out,
@@ -123,6 +130,10 @@ see [Tile addresses](../docs/reference.md#tile-addresses-for-tak-and-other-apps)
   time they are asked for, which is slower than on a desktop; TAK clients cache them. The configs start no raster
   renderers and cap them at two per style (see [Tile addresses](../docs/reference.md#tile-addresses-for-tak-and-other-apps)).
   Memory grows with the number of styles TAK clients actually use, up to a few hundred MB if they use all six.
+  That figure is from before the Aerial style, the sixth: its rendered tiles have not been measured on a Pi yet.
+- Aerial imagery: an import runs on the Pi in Pi mode, within the build's memory limit, and leaves 5 GB of storage
+  free like a build (see [Aerial imagery](../docs/reference.md#aerial-imagery)). It is slower than on a desktop, and
+  it has not been tried on a Raspberry Pi yet.
 - The tile server container has a hard memory cap with no swap. Both installers run `scripts/mem-limit.sh`, which
   writes `TILESERVER_MEM_LIMIT` to `.env`: `1g` on a machine with under 8 GB, no cap with 8 GB or more. Edit that line to
   choose yourself, e.g. `TILESERVER_MEM_LIMIT=768m`. If a group of TAK clients pulls enough raster tiles to reach it,

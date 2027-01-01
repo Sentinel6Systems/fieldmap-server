@@ -78,6 +78,7 @@
       <li><a href="#other-apps">Use the maps in ATAK and other apps</a></li>
       <li><a href="#app">The Fieldmap app</a></li>
       <li><a href="#admin">Admin: Map Builder</a></li>
+      <li><a href="#imagery">Admin: Aerial Imagery</a></li>
       <li><a href="#optional">Set up devices: location sharing, messages and remote access</a></li>
       <li><a href="#care">Care and backup</a></li>
       <li><a href="#problems">Troubleshooting</a></li>
@@ -98,10 +99,11 @@
       <li>Check what can be seen, or where a radio can reach, from a point.</li>
       <li>Use the maps offline in the Fieldmap app on Android phones and tablets.</li>
       <li>Use the maps in ATAK, WinTAK, iTAK and other map apps.</li>
+      <li>Show your own aerial imagery from drone flights on the map.</li>
     </ul>
     <p>Two optional features are disabled until the owner enables them: <b>remote access</b>, which lets paired
       devices use the server over the internet, and <b>location sharing</b>, which shows everyone's locations, shared
-      markers and routes on the map and carries <b>messages</b>. See <a href="#optional">section 11</a>.</p>
+      markers and routes on the map and carries <b>messages</b>. See <a href="#optional">section 12</a>.</p>
     <p>In this guide, a <b>device</b> is a phone or tablet with the Fieldmap app, and the <b>local network</b> is the
       Wi-Fi or wired network the server is on. The <a href="#words">glossary</a> explains other terms.</p>
   </section>
@@ -140,18 +142,22 @@
     <table>
       <tr><th>To</th><th>With a mouse</th><th>On a touch screen</th></tr>
       <tr><td>Move the map</td><td>Drag.</td><td>Drag with one finger.</td></tr>
-      <tr><td>Zoom</td><td>Scroll, or press <b>+</b> and <b>−</b>.</td><td>Pinch.</td></tr>
+      <tr><td>Zoom (in to level 21)</td><td>Scroll, or press <b>+</b> and <b>−</b>.</td><td>Pinch.</td></tr>
       <tr><td>Rotate or tilt</td><td>Drag with the right button.</td><td>Turn two fingers; drag two fingers up or
         down to tilt.</td></tr>
       <tr><td>North up again</td><td colspan="2">Press the compass button under <b>+</b> and <b>−</b>.</td></tr>
     </table>
     <p>The panel beside the map has these tabs. Press <b>▾</b> at the top of the panel to fold it away.</p>
     <ul>
-      <li><b>Layers</b>: <b>Map Style</b> (for example a light map for the day and a dark one for the night), the
+      <li><b>Layers</b>: <b>Map Style</b> (for example a light map for the day, a dark one for the night, or
+        <b>Aerial</b> for your own aerial imagery), the
         <b>Device Locations</b> and <b>Shared Markers</b> switches (grayed out while location sharing is disabled on
         the server), <b>Routes</b> with <b>Leg Distances on Map</b> (each leg's distance as a label along its route,
         on screen only), and <b>Map Features</b>, which shows or hides
-        parts of the map such as contour lines or buildings. <b>Show All Layers</b> shows everything again.</li>
+        parts of the map such as contour lines or buildings. <b>Show All Layers</b> shows every map feature again.
+        When the server has aerial imagery, <b>Aerial Imagery</b> has <b>Imagery Outlines</b> and
+        <b>Go to Imagery</b> (see <a href="#imagery">Admin: Aerial Imagery</a>); <b>Show All Layers</b> leaves
+        <b>Imagery Outlines</b> as you set it.
         While location sharing is on, <b>Set My Location</b> is under the switches. <b>Map Data</b>, folded at the foot,
         tells you where the maps on this server come from, which regions they cover and what detail they hold (for
         example whether the contour lines come from 30 m or 10 m elevation data).</li>
@@ -398,11 +404,14 @@
     <h2>8. Use the maps in ATAK and other apps</h2>
     <ol>
       <li>On the map, open <b>Layers</b> and press <b>Tile URLs</b>.</li>
-      <li>Press <b>Copy</b> beside the map style you want.</li>
+      <li>Press <b>Copy</b> beside the map style you want. <b>Aerial</b> is in the list when the server has that
+        style.</li>
       <li>In the other app, add a custom map source and paste the address. Look for "map source", "custom map",
         "XYZ" or "URL" in its settings.</li>
     </ol>
-    <p>The addresses work for devices that reach the server the same way this browser does.</p>
+    <p>The addresses work for devices that reach the server the same way this browser does. These apps keep the
+      tiles they loaded: after a new import of aerial imagery, such an app can show the old picture until you clear
+      its stored tiles for this map source.</p>
   </section>
 
   <!-- ------------------------------------------------------------------ -->
@@ -484,7 +493,8 @@
         satellite) and their interval. <b>Routing Data</b> is needed for routes along
         roads and trails.</li>
       <li><b>Storage and Build Time.</b> Check that the build fits on the server.</li>
-      <li><b>Build.</b> Read <b>Before You Start</b>, press <b>Start Build</b>, and confirm.</li>
+      <li><b>Build.</b> Read <b>Before You Start</b>, press <b>Start Build</b>, and confirm. <b>Start Build</b>
+        waits while the aerial imagery is updated.</li>
     </ol>
     <div class="caution"><b>Caution</b>A build replaces the layers you select. If the server has one region and you
       build a different one, it then has only the new one. Select every region you want to keep.</div>
@@ -508,8 +518,81 @@
   </section>
 
   <!-- ------------------------------------------------------------------ -->
+  <section class="card" id="imagery">
+    <h2>11. Admin: Aerial Imagery</h2>
+    <p>An <b>orthophoto</b> is one picture of the ground, made from the photos of a drone flight and put in its true
+      position. WebODM, for example, makes one and saves it as a GeoTIFF file. The server imports orthophotos one by
+      one into one imagery layer, and the <b>Aerial</b> map style shows that layer with roads, trails and names on
+      top. An import needs no internet.</p>
+    <ol>
+      <li>In WebODM, download the orthophoto as a GeoTIFF.</li>
+      <li>Press <b>Admin</b>, <b>Map Builder</b>, and go to <b>Aerial Imagery</b>, below the build steps.</li>
+      <li>Press <b>Import Orthophoto</b> and select the file.</li>
+      <li>Type a <b>Name</b>, or keep the one the page made from the file name.</li>
+      <li>Set the <b>Flight Date</b>, or leave it empty: the server then uses the date in the file.</li>
+      <li>Press <b>Import</b>.</li>
+    </ol>
+    <p>The page uploads the file and shows how far the upload is. Keep the page open until the upload is complete.
+      The import then starts by itself. You can close the page during the import; the work continues.
+      <b>Imagery Log</b> shows the details. When the import is complete, the orthophoto is in the list
+      <b>Imported Orthophotos</b>, and the map shows it. The first import can take several minutes longer: the
+      server prepares its tools first.</p>
+    <ul>
+      <li>The file must be a GeoTIFF with position data and 8-bit color. Its name must end in <code>.tif</code> or
+        <code>.tiff</code>. The server refuses any other file and says why.</li>
+      <li>If the upload stops, press <b>Import Orthophoto</b> and select the same file again, in the same browser.
+        The upload continues from where it stopped. Another browser cannot continue it.</li>
+      <li><b>Cancel Upload</b> stops the upload and deletes what was uploaded from the server.</li>
+      <li><b>Cancel Import</b> stops the import. The imagery stays as it was, and the file stays on the server,
+        under <b>Ready to Import</b>.</li>
+      <li>The page refuses a file that does not fit on the server, and says how much storage is needed.</li>
+    </ul>
+    <div class="caution"><b>Caution</b>The server does not keep the GeoTIFF. It deletes the uploaded file after a
+      good import. Keep your own copy of the file.</div>
+    <div class="note"><b>Note</b>For a very large file, or on a slow connection, ask whoever set up the server to
+      copy the file into the server's import folder. When the copy is complete, the file is under
+      <b>Ready to Import</b>: type a <b>Name</b>, set the <b>Flight Date</b> and press <b>Import</b> in its row. An
+      empty Name gives the file name. An empty Flight Date gives the date in the file. <b>Delete File</b> deletes a
+      file that you do not want to import.</div>
+    <h3>Where orthophotos overlap</h3>
+    <p>Each import adds its area, so the imagery grows flight by flight. Where two orthophotos overlap, the one with
+      the newest <b>Flight Date</b> shows on top; on the same date, the later import. The upper one does not end in
+      a hard line: it fades into the one under it over the last 10 m before its edge. To change which orthophoto is
+      on top, change its Flight Date with <b>Edit</b>.</p>
+    <h3>Imported Orthophotos</h3>
+    <p>The list shows each orthophoto with its <b>Name</b>, <b>Flight Date</b>, <b>Area</b>, <b>Detail</b> (the
+      ground size of one pixel) and <b>Size</b> (the storage it uses).</p>
+    <ul>
+      <li><b>Rename</b> changes the name at once.</li>
+      <li><b>Edit</b> changes the Flight Date. The server then works the overlaps out again, which can take a few
+        minutes.</li>
+      <li><b>Show on Map</b> opens the map in the Aerial style at the orthophoto.</li>
+      <li><b>Remove</b> takes the orthophoto out of the imagery. An older orthophoto under it shows again. To get it
+        back, import its file again.</li>
+    </ul>
+    <p>A map build, a change of the aerial imagery, <b>Free Up Storage</b> and <b>Software Update</b> never run
+      together. While one runs, the buttons of the others wait, and the page says why. <b>Free Up Storage</b> does
+      not delete orthophotos.</p>
+    <p>If a change stopped before its end, for example because the server lost power, the page says that the imagery
+      layer does not match the list, and shows <b>Rebuild Imagery Layer</b>. The next change repairs the layer by
+      itself, or press the button to repair it now.</p>
+    <h3>On the map</h3>
+    <p>Open <b>Layers</b> and choose <b>Aerial</b> in <b>Map Style</b>. On the imagery you see the orthophotos, with
+      roads, trails, railways and names on top. Outside the imagery you see the ground of the topographic map, without
+      contour lines. <b>Map Features</b> › <b>Imagery</b> › <b>Orthophotos</b> hides the orthophotos and shows them
+      again. When the server has orthophotos, <b>Layers</b> has the section <b>Aerial Imagery</b>:
+      <b>Imagery Outlines</b> draws the outline and the name of each orthophoto (on screen only), and
+      <b>Go to Imagery</b> moves the map to them. A sheet is not printed in the Aerial style: <b>Print</b> uses the
+      <b>Standard</b> style.</p>
+    <div class="note"><b>Note</b>Without ground control points, an orthophoto can be a few meters away from its true
+      position. Roads and names can then be beside the picture, and two orthophotos may not join exactly. The server
+      does not change the colors of an orthophoto, so flights in different light look different where they
+      meet.</div>
+  </section>
+
+  <!-- ------------------------------------------------------------------ -->
   <section class="card" id="optional">
-    <h2>11. Set up devices: location sharing, messages and remote access</h2>
+    <h2>12. Set up devices: location sharing, messages and remote access</h2>
     <p>Three <b>Admin</b> pages set up devices:</p>
     <ul>
       <li><b>Remote Access</b> (optional): the <b>Remote Connectivity</b> switch, which lets paired devices use the
@@ -738,21 +821,22 @@
 
   <!-- ------------------------------------------------------------------ -->
   <section class="card" id="care">
-    <h2>12. Care and backup</h2>
+    <h2>13. Care and backup</h2>
     <ul>
       <li>Keep the server on while people use it.</li>
       <li>To update the server's software, open <b>Admin</b> › <b>Software Update</b> and press <b>Update Now</b>. It
         gets the newest software, installs it and restarts the services. The result is one area with an icon and a
         heading: <b>Update Running</b>, <b>Update Complete</b> (✓), <b>Already Up to Date</b> (✓) or <b>Update Failed</b>
         (✕), and a sentence that says what happened and what to do next. It stops, and says why, if files were changed
-        on the server or a map build is running. A server needs one update by hand (a server administrator does it)
+        on the server, or a map build or a change of the aerial imagery is running. A server needs one update by hand (a server administrator does it)
         before it has this page.</li>
       <li>Keep it dry and cool, with air around it.</li>
       <li>Don't cut the power during a build. The build stops and has to be resumed.</li>
       <li>Keep the server's address and any Access Code on paper, in a safe place.</li>
       <li>Keep a paper copy of this guide: press <b>Print this guide</b> at the top.</li>
-      <li>Ask whoever set up the server to back up its <b>data</b> folder. It holds the maps, the paired devices
-        and the shared markers.</li>
+      <li>Ask whoever set up the server to back up its <b>data</b> folder. It holds the maps, the aerial imagery,
+        the paired devices and the shared markers. The server does not keep the GeoTIFF files of the orthophotos:
+        keep your own copies.</li>
     </ul>
     <div class="note"><b>Note</b>The server keeps its maps when it is off. After you switch it on, wait a few
       minutes for the pages to open.</div>
@@ -760,7 +844,7 @@
 
   <!-- ------------------------------------------------------------------ -->
   <section class="card" id="problems">
-    <h2>13. Troubleshooting</h2>
+    <h2>14. Troubleshooting</h2>
     <table>
       <tr><th>Problem</th><th>What to do</th></tr>
       <tr><td>The pages don't open.</td><td>Check that you are on the local network, the address is right, and the
@@ -784,25 +868,47 @@
         them. Use the same browser, or import your exported file.</td></tr>
       <tr><td>A route has dashed straight legs.</td><td>No way was found for those legs. Check that the server has
         <b>Routing Data</b> for the area, and add points closer together (see <a href="#routes">Routes</a>).</td></tr>
+      <tr><td>An import says that the file is not a GeoTIFF, has no position data, or is not 8-bit
+        color.</td><td>In WebODM, download the orthophoto again as a GeoTIFF with 8-bit color, not as a picture (PNG
+        or JPEG).</td></tr>
+      <tr><td>An import or an upload says <b>Not enough free storage</b>.</td><td>Free up storage on the server, or
+        tell whoever set it up.</td></tr>
+      <tr><td>An upload says that it cannot continue, or that this browser did not start it.</td><td>An upload
+        continues only in the browser that started it. Under <b>Ready to Import</b>, press <b>Delete File</b> for the
+        unfinished upload when it has stopped for one minute, then start again.</td></tr>
+      <tr><td>An upload says that the server's web front did not take a part of the upload, or <b>Map Style</b> has
+        no <b>Aerial</b>.</td><td>The server was updated without its installer. Tell whoever set it up to run the
+        installer again.</td></tr>
+      <tr><td>The <b>Aerial</b> style shows no orthophotos.</td><td>Press <b>Go to Imagery</b> in <b>Layers</b>, and
+        check that <b>Orthophotos</b> is on in <b>Map Features</b>. On a new server, import an orthophoto
+        first.</td></tr>
+      <tr><td>Roads do not line up with the orthophoto.</td><td>An orthophoto without ground control points can be a
+        few meters off. The server does not move it.</td></tr>
       <tr><td>The app shows <b>No Server</b>, or <b>Find Server</b> finds nothing.</td><td>Connect the device to the
         local network, then press <b>Find Server</b> or type the <b>Server Address</b>.</td></tr>
       <tr><td>The app shows <b>Offline</b>.</td><td>There is no connection to the server. The app shows only its
         offline areas. Go back to the local network.</td></tr>
       <tr><td>A page asks for an <b>Access Code</b>.</td><td>Whoever set up the server has it.</td></tr>
     </table>
-    <p>For remote access and location sharing, see <a href="#optional">section 11</a>.</p>
+    <p>For remote access and location sharing, see <a href="#optional">section 12</a>.</p>
   </section>
 
   <!-- ------------------------------------------------------------------ -->
   <section class="card" id="words">
-    <h2>14. Glossary</h2>
+    <h2>15. Glossary</h2>
     <table>
       <tr><th>Term</th><th>Meaning</th></tr>
       <tr><td>Access Code</td><td>A code the server owner can set. The Admin pages ask for it, also for Add Device.</td></tr>
+      <tr><td>aerial imagery</td><td>The orthophotos imported into the server, shown by the <b>Aerial</b> map
+        style.</td></tr>
       <tr><td>arrow</td><td>A line with a head, drawn from a start to an end point.</td></tr>
       <tr><td>atlas</td><td>A set of printed sheets that join together, with a cover and an index page.</td></tr>
       <tr><td>device</td><td>A phone or tablet with the Fieldmap app.</td></tr>
+      <tr><td>Flight Date</td><td>The day of the drone flight of an orthophoto. Where orthophotos overlap, the
+        newest Flight Date shows on top.</td></tr>
       <tr><td>GeoJSON</td><td>A file format for markers and drawings that many map apps can open.</td></tr>
+      <tr><td>GeoTIFF</td><td>A picture file that also holds its position on the ground. Orthophotos are imported
+        from GeoTIFF files.</td></tr>
       <tr><td>layer</td><td>One part of the map, such as contour lines or hillshade.</td></tr>
       <tr><td>local network</td><td>The Wi-Fi or wired network the server is on.</td></tr>
       <tr><td>location sharing</td><td>Lets devices see each other's locations on the map, through the
@@ -813,6 +919,8 @@
       <tr><td>NetBird VPN</td><td>A service that connects the server and the paired devices in a private network
         over the internet. Used for remote access where the router can't open a port.</td></tr>
       <tr><td>offline area</td><td>Part of the map that the app keeps on the device.</td></tr>
+      <tr><td>orthophoto</td><td>One picture of the ground, made from the photos of a drone flight and put in its
+        true position.</td></tr>
       <tr><td>Join Code</td><td>A code for one device, valid for 10 minutes, from <b>Add Device</b>. It joins the
         device to the server, and pairs it while Remote Connectivity is enabled.</td></tr>
       <tr><td>pair</td><td>To allow a device to use the server over the internet. A join code does it.</td></tr>

@@ -27,6 +27,97 @@ the same scripts as by hand.
   (about 0.35 to 0.5 GB per 1° cell) and the contour lines' working room; when it is most of the total, the page
   says what the standard terrain would need.
 
+## Aerial imagery
+
+Orthophotos of drone flights, imported one by one into one imagery layer that the `aerial` style draws
+(`scripts/imagery.sh`, `tools/imagery.py`, the Map Builder's **Aerial Imagery** card). Commands, files and settings
+are in the [reference](reference.md#aerial-imagery).
+
+- **One file per flight, one merged file.** `data/imagery/items/<id>.mbtiles` holds the tiles of one flight at every
+  zoom, see-through outside the photo. These files are the source. `data/imagery.mbtiles`, which the tile server
+  reads, is made from them and can always be made again. This is why a flight can be removed or put in another
+  order, and why the server does not keep the GeoTIFF.
+- **The merge rule.** Tile by tile, with one rule at every zoom: of the flights that have the tile, the one with the
+  newest flight date is on top (on the same date, the later import), and the older ones show where it is
+  see-through. A tile that only one flight has is copied as it is. Only tiles where flights meet are put together
+  and encoded again, always from the flights' own tiles, never from the merged ones, so nothing degrades with time.
+- **An import costs only the new flight.** It touches only the tiles of that flight, whatever the size of the layer.
+  Removing a flight, or changing its date, works the same tiles out again without it, or in the new order.
+- **Low zooms.** Every flight has its own tiles down to zoom 10, so a layer of many small flights shows from far,
+  and a far-out tile over two flights is their two overviews laid together by the same rule.
+- **The blend.** Where flights overlap, the upper one does not end in a hard line: it fades into the one under it
+  over the last `IMAGERY_BLEND_M` meters (10) before its own edge. Each flight has a weight for that: 0 at the edge
+  of its picture, 1 from that distance inside (at most an eighth of the photo's shorter side). It is worked out one
+  time, from the photo's outline at a small size, and kept with the flight's tiles (one value for each 4 x 4 pixels,
+  only for tiles where it is not 1 all over). Over a flight with weight u, the upper one with weight w counts
+  max(w, 1 - u): it also takes over fully where the lower one ends, and nothing jumps at either edge.
+- **The change is made in place, then the tile server restarts.** A change is written to `imagery.mbtiles` in one
+  SQLite transaction, while the tile server goes on reading the file, and then to the list. The tile server reads a
+  file's area and zooms at its start only, so it is restarted after each change: by the Map Builder itself, or by
+  hand after the script. The tile addresses stay the same while the picture changes, so the web front tells browsers
+  to ask again each time (`Cache-Control: no-cache` for the imagery tiles and the Aerial style's raster tiles).
+- **A run that was killed.** The merged file keeps, in its metadata, the flights it was made from. When that is not
+  what the list says (a run killed between the two), the next run makes the merged file again from the list, and the
+  card shows **Rebuild Imagery Layer** until then. A run killed inside the transaction leaves SQLite's journal beside
+  the file; the tile server reads from a read-only folder and cannot take the half-written change back itself. So
+  every run of the importer opens the file for writing first, and the Map Builder service does the same at its
+  start, before each job, after a job that failed or was canceled, and when it finds that a job's process is gone;
+  it then restarts the tile server.
+- **A lost list or a lost flight file.** Each flight's file also keeps its own entry of the list in its metadata. A
+  missing or unreadable `index.json` beside flights' files is refused: it does not mean "no flights", and nothing is
+  deleted. `imagery.sh rebuild` then writes the list again from the files. A flight whose own file is lost is named
+  in a refusal; `imagery.sh remove <id>` takes it out of the list, and the layer is made again from the others.
+- **One lock with the builds.** The script and the Map Builder's imagery job hold `data/admin/build.lock`, the lock
+  of the build scripts, Free Up Storage and Software Update. So a map build, a change of the aerial imagery, a
+  cleanup and an update never run together, from the page or from the command line. The imagery job has its own
+  record and log; the record of the last map build stays as it is.
+- **The Aerial style** is generated (`tools/make-aerial.py`) from two styles that are there already, bottom to top:
+  the ground of `topo-usgs`, the imagery, the roads, trails and railways of `overlay`, the names of `topo-usgs`. So
+  the roads are drawn one time for the complete map, on the photo and off it. Water names come from `topo-usgs`
+  only; with `overlay`'s as well, a river had its name two times.
+- **The map** gets the list of the orthophotos (id, name, flight date, bounds, outline) with the Map Builder's open
+  answer for **Map Data**, and draws the outlines from it. A request that fails changes nothing on the page. A name
+  is a person's own text and is handled as data, never as markup.
+
+### Limits
+
+- **Position.** The server puts an orthophoto where its file says. Without ground control points, that can be a few
+  meters off: roads and names drawn from OpenStreetMap, and a second flight, may then not line up exactly. A wider
+  blend hides a color difference better, but shows a double picture where two flights are not aligned.
+- **Color.** The server does not match the colors of flights. Different light or seasons show where flights meet.
+- **Files.** Only GeoTIFF, 8-bit, 3 color bands or 4 with transparency, at most 10,000,000,000 pixels.
+- **Paper.** The Aerial style is for the screen. A sheet is printed in a print style, without the orthophotos.
+- **No contour lines** in the Aerial style.
+
+### Security notes and tests
+
+- **The orthophoto is a file from outside.** Only GDAL's GeoTIFF driver may open it (a VRT could name any file on
+  the machine), GDAL reads and writes no side files beside it (`GDAL_PAM_ENABLED=NO`,
+  `GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR`), and the container that reads it has no network and the build's memory
+  limit. A name with no folder is a file in `data/imagery/incoming/`, never one in the working folder, and only a
+  file in that folder is deleted after its import.
+- **The upload** is for a signed-in page only (the Access Code when one is set), and the request must name this
+  server as its origin. The file name is checked against a fixed rule before anything is written, the size against
+  `IMAGERY_MAX_UPLOAD_GB`, and the free storage at every part. One upload is one sender's: a random token from the
+  server, which only that browser has, is needed to add to it, to learn how far it is, and to delete it while it
+  arrives. Half a part never counts, and a part that arrives too slowly is dropped, so a stalled sender does not
+  hold the upload.
+- **Nothing a browser sends is read as a command.** A file name, an id, a date and a name reach the script each as
+  one argument, never through a shell, and none can be read as an option (see the
+  [reference](reference.md#in-the-map-builder)).
+- **The outlines are open like the map.** Anyone who can open the map can read the name, the flight date and the
+  outline of each orthophoto. The names of the uploaded files and the sizes stay in the Map Builder.
+- **Storage.** The importer refuses a photo that cannot fit, from its pixels and not only from the size of its file
+  (a file of repeating content is small), and stops before the drive is full.
+- Back up `data/imagery/`. The GeoTIFF files are not on the server.
+- Tests: `python3 -m unittest tools/test_imagery.py tools/test_aerial_style.py tools/test_admin_server.py` (the
+  first needs GDAL's Python bindings; orthophotos are made up in the tests), and `print/test/imagery.test.mjs` and
+  `print/test/layers.test.mjs` for the map. They cover the merge rule, the blend, the repairs after a killed run, a
+  lost list and a lost flight file, the storage refusals, the upload with its token, the jobs and their cancel, the
+  script with a stand-in for Docker, and the generated style. Not yet tried: the pages in a browser, a running tile
+  server and nginx, a Raspberry Pi, the memory of rendered Aerial tiles under `TILESERVER_MEM_LIMIT`, and the look
+  of JPEG tiles of a photo in a TAK client.
+
 ## Software Update
 
 **Admin** › **Software Update** (`admin/update.html`, `tools/admin-server.py`, `tools/updater.py`) pulls the clone
@@ -34,8 +125,9 @@ and runs the installer from a button. The button ends in root running an install
 
 1. **The press carries nothing.** `POST /api/update` is a JSON request like the others (same sign-in as the Map
    Builder: the Access Code when one is set; same sender check) and its body is never read. The page only touches
-   `<data>/admin/update-request` (the Map Builder's own folder). It is refused while an update runs, while a build
-   or Free Up Storage holds the build lock, and when the clone has changes of its own or has diverged.
+   `<data>/admin/update-request` (the Map Builder's own folder). It is refused while an update runs, while a build,
+   a change of the aerial imagery or Free Up Storage holds the build lock, and when the clone has changes of its own
+   or has diverged.
 2. **A path unit starts a fixed service.** `fieldmap-update.path` watches that one file and starts
    `fieldmap-update.service`, a root oneshot with one `ExecStart`:
    `python3 /usr/local/lib/fieldmap-server/update-run run`. There is no sudo rule, no listening port, no change to
@@ -45,8 +137,8 @@ and runs the installer from a button. The button ends in root running an install
    self-contained (standard library only), so root imports nothing from a folder that someone else can write, and an
    update that replaces files in the clone cannot change the running copy; the installer makes a new copy when it
    ends. The unit files are root's, in `/etc/systemd/system/`.
-4. **The run chooses everything itself.** It takes the build lock first (the lock builds and Free Up Storage hold, so
-   they and an update refuse each other), then runs `git fetch` and `git merge --ff-only @{u}` as the clone's owner
+4. **The run chooses everything itself.** It takes the build lock first (the lock builds, changes of the aerial
+   imagery and Free Up Storage hold, so they and an update refuse each other), then runs `git fetch` and `git merge --ff-only @{u}` as the clone's owner
    (`runuser`, with the owner's home: never as root, so the clone's own git settings and hooks run as the owner), and
    stops on a dirty clone (tracked files changed), a diverged one, no branch or no upstream. The installer is the one
    `.env` names: `scripts/install-nginx.sh` when `FIELDMAP_NGINX_DIR` is set, else `scripts/install.sh` (with

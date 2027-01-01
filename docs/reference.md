@@ -14,7 +14,7 @@ sudo FIELDMAP_NGINX_DIR=<folder> ./scripts/install-nginx.sh   # beside a machine
 ```
 
 Settings go in `.env` (copy `.env.example`): ports, the config file, the tile server image, and the `ADMIN_*`,
-`REMOTE_*` and `APP_FETCH` options below.
+`IMAGERY_*`, `REMOTE_*` and `APP_FETCH` options below.
 
 Without systemd, or to do the steps yourself: `./scripts/data-placeholders.sh` (empty files for the data you have
 not built, which the tile server needs to start), `./scripts/mem-limit.sh` (memory cap from this machine's RAM, see
@@ -96,6 +96,9 @@ map covers the place, else the browser loads OpenStreetMap's standard tiles (`ti
 Internet, which shows OpenStreetMap's servers the place looked at. Offline, those tiles are not there.
 `tools/make-admin-regions.py` (run in the tool container) rewrites `admin/regions.json`,
 `admin/land.json` and `admin/places.json` to pick up new extracts and current download sizes.
+
+The page's **Aerial Imagery** card imports orthophotos into the imagery layer: see
+[Aerial imagery](#aerial-imagery) for its uploads, jobs, files and settings.
 
 ## Memory of a build
 
@@ -187,19 +190,21 @@ From a six-state build (about 64 square degrees):
 Finished downloads are kept in `data/sources` and `data/cache` and reused. **Free Up Storage** in the Map Builder
 deletes what is in `data/sources`, `data/cache`, `data/tmp` and `data/incoming` (the finished steps of a build that
 did not finish); the maps stay. That includes `data/sources/planet-z0-8.osm.pbf`: a new world layer then needs the
-whole planet again.
+whole planet again. It deletes nothing of the aerial imagery: `data/imagery/` and its own folder
+`data/imagery/incoming/` (orthophotos that wait for their import) are not touched.
 
 One build at a time: every build script holds `data/admin/build.lock` while it runs (the scripts it starts share
-it), and so do a build from the Map Builder and Free Up Storage. A script started while another build holds the lock
-stops at once with a message; the Map Builder refuses to start a build or to delete files while a build from the
-command line runs.
+it), and so do `scripts/imagery.sh`, a build from the Map Builder, a change of the aerial imagery from the Map
+Builder, Free Up Storage and a software update. A script started while another holds the lock stops at once with a
+message; the Map Builder refuses to start a build, to change the aerial imagery or to delete files while a script
+from the command line runs, and refuses each of its own while another of them runs.
 
 ## Repository layout
 
 | Path | What it is |
 |---|---|
 | `docker-compose.yml`, `.env.example` | The services: `tileserver`, `web` (print tool + proxy) and `wmm` (magnetic model updates) |
-| `config.json`, `config-basic.json` | TileServer GL configs: all five styles and the `topo-usgs` scale bands, or `osm`+`overlay` with only a base map |
+| `config.json`, `config-basic.json` | TileServer GL configs: all six styles and the `topo-usgs` scale bands, or `osm`+`overlay` with only a base map |
 | `guide/` | The User Guide page, served at `/guide/` |
 | `docs/` | This reference, the user guide and the design notes |
 | `ui/` | What every page shares: the look (`fieldmap.css`), the header (`nav.js`), and the Maps page (`maps.tmpl`) |
@@ -207,6 +212,7 @@ command line runs.
 | `planetiler/` | Custom Planetiler schema for the extras layers |
 | `scripts/`, `regions/`, `tools/` | `install.sh` (install and update), and the data builders (Planetiler, GDAL, Tippecanoe, Osmium in a tool container) |
 | `admin/`, `scripts/admin.sh` | The optional Map Builder page: choose regions and layers on a map, check the disk space, start the build |
+| `scripts/imagery.sh`, `tools/imagery.py`, `admin/imagery.js`, `tools/make-aerial.py` | Aerial imagery: import orthophotos into one imagery layer (command line and the Map Builder's card), and the generator of the `aerial` style |
 | `print/` | The print tool: `src/`, `public/`, `build.mjs` (esbuild). Built inside the `web` image |
 | `web/` | nginx config and the Dockerfile that builds and serves the print tool |
 | `pi/` | Install beside a machine's own nginx (`scripts/install-nginx.sh`): compose file, nginx snippets, notes; and the Raspberry Pi notes |
@@ -221,18 +227,24 @@ command line runs.
 | Style | Description | Data files needed |
 |---|---|---|
 | `osm` | OpenStreetMap look | `basemap.mbtiles` |
-| `overlay` | Transparent roads and labels, for use over aerial imagery | `basemap.mbtiles` |
+| `overlay` | Transparent roads and labels, for use over imagery in another app | `basemap.mbtiles` |
 | `topo-print` | Topographic, tuned for paper: small labels, road names from z11/z13, dark outlined buildings, town names, lighter hillshade | all three |
 | `topo-usgs` | The screen style, and the second paper style: in the manner of a USGS quadrangle, white paper, green woodland, brown contours with monospace elevations, red and black cased roads, railway ties, dashed seasonal water with flow arrows, banded park and military boundaries | all three; optional `extras`, `usdata` |
 | `topo-usgs-dark` | `topo-usgs` for use at night: dark paper, light lines and text, the same symbols and hues | as `topo-usgs` |
+| `aerial` | Your own aerial imagery (see [Aerial imagery](#aerial-imagery)) as the ground of the map. Bottom to top: the ground of `topo-usgs` (paper, hillshade, land use, woodland, water; no contours, roads or symbols), which shows where there is no imagery; the imagery; the roads, trails and railways of `overlay` with their names and shields; the place names and water names of `topo-usgs` | `basemap.mbtiles`, `hillshade.mbtiles`, `imagery.mbtiles` |
 
 `topo-print` and `topo-usgs` read the same tile sets, so the print tool can switch between them (the **Map Style**
-menu; the choice is remembered). `topo-usgs` and `topo-usgs-dark` are generated, not hand-edited:
+menu; the choice is remembered). `aerial` is a screen style and is not printed: with it on screen, a sheet is
+printed in `topo-print`. `topo-usgs`, `topo-usgs-dark` and `aerial` are generated, not hand-edited:
 
 ```
 python3 tools/make-usgs-sprite.py   # sprites/usgs* and usgs-dark*: the topo sprite plus patterns and symbols (needs Pillow)
 python3 tools/make-topo-usgs.py     # styles/topo-usgs.json, its scale bands and topo-usgs-dark.json
+python3 tools/make-aerial.py        # styles/aerial.json, from topo-usgs.json and overlay.json: run it after either changed
 ```
+
+`aerial` uses the `topo-usgs` sprite. Its imagery source is marked as 256 px tiles; without that the photo is drawn
+one zoom coarser than it is. Its first layer is the background, so its raster tiles can be JPEG.
 
 Line widths in the generator are millimeters on paper at 1:24,000 and scale gently with zoom. Route shields come from
 the topo sprite, except the interstate shield (blue and red, white numbers), which `make-usgs-sprite.py` draws.
@@ -281,7 +293,12 @@ spot heights chosen by prominence (needs a hilltop set derived from the elevatio
   white, hillshade off/soft/sharp, contours off/index lines only/all, MGRS grid lines on or off (the edge numbers
   stay). The switches apply on screen and to every printed page, including atlas, index and cover pages, and are
   remembered with the other settings. Both print styles carry the groups: `topo-usgs` from its generator, `topo-print`
-  from `tools/tag-print-groups.py` (run it again after editing that style by hand). In black and white, raster icons
+  from `tools/tag-print-groups.py` (run it again after editing that style by hand). `aerial` carries them too, from
+  its generator, with one group of its own: **Map Features** has the heading **Imagery** with the switch
+  **Orthophotos**. The switches are shared by the styles: roads switched off in one style are off in `aerial` too.
+  The section **Aerial Imagery** (**Imagery Outlines**, **Go to Imagery**) is not part of a style: it draws the
+  outlines of the imported orthophotos from the Map Builder's `api/mapdata`, on screen only, and is there only when
+  the server has orthophotos. In black and white, raster icons
   and area patterns keep their colors.
 
 ### Settings
@@ -606,7 +623,8 @@ Planetiler output is limited to the region's `BBOX` (for a box across the 180° 
 
 `regions/us-all.env` covers all 50 states and Washington DC (Puerto Rico and the other territories are not in the
 Geofabrik `north-america/us` extract) on top of the world layer: the whole world at zoom 0-8, the US at zoom 9-14.
-These commands build every file the styles and the print tool read:
+These commands build every file the styles and the print tool read, but the aerial imagery, which is imported
+(see [Aerial imagery](#aerial-imagery)):
 
 ```bash
 # Base map (world layer zoom 0-8 plus the US to zoom 14), contours, hillshade,
@@ -690,6 +708,153 @@ the next build. `OSM_REFRESH=yes` in front of a build downloads them again now, 
 **Download Latest Map Data** option does the same. When no newer copy can be downloaded, the build says so and uses the
 one on hand.
 
+## Aerial imagery
+
+Orthophotos (GeoTIFF files, as WebODM makes them from a drone flight) are imported one by one into one imagery
+layer, `data/imagery.mbtiles`, which the `aerial` style draws. The **Aerial Imagery** card of the Map Builder and
+`scripts/imagery.sh` do the same work: the card runs the script. The steps for a user are in the
+[user guide](user-guide.md#aerial-imagery); the design is in [how it works](how-it-works.md#aerial-imagery).
+
+### `imagery.sh import|list|remove|rename|date|rebuild`
+
+```bash
+./scripts/imagery.sh import <orthophoto.tif> [--name "<name>"] [--date <YYYY-MM-DD>] [--keep]
+./scripts/imagery.sh list
+./scripts/imagery.sh remove <id>
+./scripts/imagery.sh rename <id> "<name>"
+./scripts/imagery.sh date <id> <YYYY-MM-DD>
+./scripts/imagery.sh rebuild
+docker restart tileserver        # after import, remove, date and rebuild
+```
+
+| Command | What it does |
+|---|---|
+| `import` | Adds the file's area to the layer. Without `--name`, the name is the file name with `_` as spaces. Without `--date`, the flight date is the date the file carries (the TIFF date that ODM writes), else the date of the file itself |
+| `list` | The orthophotos in the layer (id, flight date, area, pixel size, zooms, size, name), the files that wait in `data/imagery/incoming/`, and the size of the layer |
+| `remove` | Takes one orthophoto out of the layer; an older one under it shows again |
+| `rename` | Changes the name. The name is in the list only, so the tile server needs no restart |
+| `date` | Changes the flight date, and so which orthophoto shows where two overlap |
+| `rebuild` | Makes the layer again from the orthophotos' own tiles, and the list from those files when `index.json` is lost. A repair; not needed normally |
+
+- The script runs `tools/imagery.py` in the tool container (GDAL), with no network: the orthophoto is a file from
+  outside.
+- `import` copies the file to `data/imagery/incoming/` first, when it is not there already, and deletes that copy
+  after a good import (`--keep` keeps it). Your own file is never changed. It does not copy over a file of the same
+  name that waits there, or over an upload in progress; a name that differs only in its capitals counts as the same.
+- A name without a folder is the file of that name in `data/imagery/incoming/` when there is one. Write `./<name>`
+  for a file in the current folder.
+- An id has 12 hex digits; `list` shows it.
+- The tile server reads the layer's area and zooms at its start only. After `import`, `remove`, `date` and `rebuild`
+  it must be restarted, and the script says so. The Map Builder restarts it itself.
+- A file or a request that the importer refuses ends with one line, `Error: ...`, and exit code 2.
+- The script holds the build lock (see [Disk space](#disk-space)): it does not run beside a build, Free Up Storage or
+  a software update.
+
+**The file.** Only GDAL's GeoTIFF driver may open it. It must have a coordinate system, and 3 bands of 8 bits (red,
+green, blue) or 4 with transparency. The largest orthophoto has 10,000,000,000 pixels (100,000 x 100,000). Its
+position data must be that of one flight: less than 5° wide, between 85° south and 85° north.
+
+**The tiles.** WebP, 256 px, from zoom 10 to the deepest zoom of the orthophoto: the first zoom at which a tile pixel
+is no coarser than a pixel of the photo (a fifth of a zoom coarser still counts), at most `IMAGERY_MAX_ZOOM`.
+
+| Setting (`.env` or environment) | Effect |
+|---|---|
+| `IMAGERY_MAX_ZOOM=21` | The deepest zoom kept. At 21 a pixel is about 6 cm at 40° latitude; each zoom less makes the files about 4 times smaller |
+| `IMAGERY_QUALITY=80` | WebP quality of the tiles |
+| `IMAGERY_BLEND_M=10` | Width in meters of the blend where two orthophotos overlap, at most an eighth of the photo's shorter side; 0 gives a hard edge |
+| `IMAGERY_MAX_UPLOAD_GB=20` | The largest orthophoto the Map Builder takes as an upload. A file copied to `data/imagery/incoming/` has no limit |
+
+The first three apply to the imports that come after the change; an orthophoto that is imported keeps its tiles.
+
+### Files
+
+| Path | What it is |
+|---|---|
+| `data/imagery.mbtiles` | The layer the tile server reads: all the orthophotos merged. It can always be made again (`rebuild`). `data-placeholders.sh` writes an empty one (zoom 10-21) |
+| `data/imagery/items/<id>.mbtiles` | The tiles of one orthophoto at every zoom, see-through outside the photo, with its blend weights (table `weights`) and its own entry of the list (metadata row `fieldmap_item`). These files are the source |
+| `data/imagery/index.json` | The list of the orthophotos: id, name, flight date, import time, bounds, outline, zooms, sizes |
+| `data/imagery/incoming/` | Orthophotos that wait for their import. `<name>.part` is an unfinished upload, `<name>.part.json` its token and size |
+| `data/imagery/tmp/` | An orthophoto's tiles while they are written |
+| `data/admin/imagery-job.json`, `data/admin/imagery.log` | The record and the log of the Map Builder's running or last imagery job |
+
+None of these is for editing by hand. Back up `data/imagery/`: the server does not keep the GeoTIFF files.
+
+### Storage
+
+Each orthophoto is kept two times: in its own file and in the merged layer. One rule holds in the script, the
+importer and the Map Builder, and `BUILD_RESERVE_GB` stays free besides:
+
+| Step | Free storage needed |
+|---|---|
+| Import of a file in `data/imagery/incoming/` | 3 times the file's size and 200 MB |
+| `imagery.sh import` of a file from another folder (copy, then import) | 4 times the file's size and 200 MB |
+| Upload from the page, checked at its first part | 4 times the file's size and 200 MB; at each later part, the bytes still to come |
+
+The tiles follow the pixels, not the size of the file, so the importer also counts the tiles the photo can give at
+its zooms, each at its worst size, two times, and refuses a photo that cannot fit (the message names
+`IMAGERY_MAX_ZOOM`). While it writes tiles it looks at the free storage, and stops before the drive is full; the
+layer then did not change. `remove` gives the storage of the removed tiles back to the drive only when enough is free
+to write the layer again; otherwise it says so.
+
+### In the Map Builder
+
+The card is `admin/imagery.js`; the service is `tools/admin-server.py`. All addresses are under `/mapadmin/`, ask
+for the Access Code when one is set, and take requests from the page itself only, except `api/mapdata`.
+
+| Address | What it does |
+|---|---|
+| `GET api/imagery` | All the card shows: the orthophotos, the files that wait, the unfinished uploads, the running or last job, the free storage |
+| `PUT api/imagery/upload/<name>?offset=<n>&total=<bytes>` | One part of an upload; the body is its bytes |
+| `GET api/imagery/upload/<name>` | How much of an upload the server has: `{"offset", "done", "other"}` |
+| `POST api/imagery/discard` | Deletes a waiting file or an unfinished upload: `{"file", "token"}` |
+| `POST api/imagery/import` | Starts the import of a waiting file: `{"file", "name", "date"}`; name and date may be empty |
+| `POST api/imagery/remove`, `date`, `rebuild` | Start the other jobs: `{"id"}`, `{"id", "date"}`, `{}` |
+| `POST api/imagery/rename` | A new name, at once, not a job: `{"id", "name"}` |
+| `POST api/imagery/cancel` | Stops the running imagery job |
+| `GET api/imagery/log?from=<n>` | The job's log from byte n |
+| `GET api/mapdata` | Open, as before; it now also has `imagery`: id, name, flight date, bounds and outline of each orthophoto, for the map |
+
+- **Upload.** The page sends the file in parts of 8 MB (the service takes 16 MB at most in one part). A file name has
+  letters, digits, `-`, `_` and `.` only, does not start with `-` or `.`, has at most 100 characters before its
+  ending, and ends in `.tif` or `.tiff`. One upload is one sender's: the answer to the first part carries a random
+  token, and every later request of that upload sends it in the header `X-Upload-Token`. A part with the right token
+  at the wrong place gets 409 with the offset the server has, and the page carries on from there. A part with another
+  token, none, or another total gets 409 with `"other": true`, and the page ends the upload. The browser keeps the
+  token with the file's name, size and date, which is why an upload continues only in the browser that started it.
+  The server takes one part at a time. A part must arrive at 16 kB a second at least (and has a minute in any case).
+- **Unfinished uploads.** An upload that got a part within the last minute is deleted by its own page only; after
+  that, by anyone who has the page.
+- **Files copied by hand.** A `.tif` in `data/imagery/incoming/` is listed, and can be imported, when nothing was
+  written to it for 5 seconds.
+- **Jobs.** Import, remove, a new flight date and rebuild each run `scripts/imagery.sh` as a process of their own,
+  with the build lock, and the service restarts the tile server after each. Cancel stops the script and its
+  container. After a job that was canceled or failed, the service restarts the tile server when the layer's file
+  changed. The record of the last map build (`data/admin/job.json`) stays as it is.
+- **What a browser sends** reaches the script as single arguments, never through a shell: a file name by the rule
+  above, with its folder; an id that is in the list; a date checked as `YYYY-MM-DD`; and a name of at most 80
+  characters with no control characters, only as `--name=<text>`.
+
+### Web front
+
+| Location (`web/nginx.conf`; beside a machine's own nginx: `pi/nginx/`) | Why |
+|---|---|
+| `/mapadmin/api/imagery/upload/` (`mapadmin-nginx.conf`) | `client_max_body_size 16m` and no request buffering: the only address of the Map Builder that takes more than 1 MB |
+| `/data/imagery` and `/styles/aerial/` (`/maps/data/imagery`, `/maps/styles/aerial/` in `maps-nginx.conf`) | `Cache-Control: no-cache`: the imagery changes with each import at the same tile addresses, so a browser asks again each time |
+
+The no-cache header is set by the web front only. Port 8080 and the app's gateway give the tile server's own
+headers.
+
+### An update that brings Aerial Imagery
+
+Run the installer, or **Software Update**, which runs it. `git pull` with a restart of the tile server is not
+enough:
+
+- `config.json` now names `imagery.mbtiles`, and TileServer GL stops at its start when a listed file is missing.
+  The installer runs `scripts/data-placeholders.sh`, which writes an empty one.
+- The web front needs the new locations. Without the upload location, nginx refuses each part of an upload (its own
+  limit is 1 MB), and the page says that the server's web front did not take a part of the upload.
+- `install-nginx.sh` also makes `data/imagery/` and gives it to the user the Map Builder runs as.
+
 ## Your own data files
 
 You do not have to use the build scripts.
@@ -704,13 +869,16 @@ Put your own files in `data/` with these names:
 | `data/extras.mbtiles` | vector | the layers of `planetiler/extras.yml` (built by default); `./scripts/data-placeholders.sh` writes an empty one |
 | `data/usdata.mbtiles` | vector | optional: layers `obstacle`, `gnis`, `survey_mark`, `protected`, `flood` (see `tools/us-data.py`); empty from the same script |
 | `data/elevation.mbtiles` | raster | optional: heights in meters as Mapbox terrain-RGB or Terrarium (metadata `encoding`), PNG or WebP, 256 px tiles; empty from the same script |
+| `data/imagery.mbtiles` | raster | optional: the aerial imagery, WebP with transparency, 256 px tiles, zoom 10 to 21 (`imagery.sh`, see [Aerial imagery](#aerial-imagery)); empty from the same script. A file of your own here is replaced by the next import |
 
 `extras.mbtiles` and `usdata.mbtiles` cover only the region they were built for (its OSM extract and `BBOX`), even
 when the base map covers more, for example the whole world at zoom 0-8 with `--world`. Outside that region the
 extra layers are simply blank. To widen them, build them again from a larger region file.
 
 The hillshade source is marked `"sparse": false` in `config.json`. Outside the area it covers, the tile server
-answers with a transparent tile, so the topo styles still render there, without shading.
+answers with a transparent tile, so the topo styles still render there, without shading. The imagery source is
+`"sparse": true`: outside the orthophotos, and deeper than an orthophoto goes, the tile server has no tile, and the
+map enlarges the tile of the zoom above.
 
 The contour labels read `elev_ft` first, then `elev_m`.
 `ft` builds write `elev_ft`. `m` builds write `elev_m`.
@@ -731,7 +899,7 @@ On a server installed with `scripts/install-nginx.sh`, the tile server sits behi
 http://<pi-host>/maps/styles/topo-usgs/{z}/{x}/{y}.jpg
 ```
 
-Replace `topo-usgs` with `topo-usgs-dark` or `osm` for the other styles. For higher resolution screens, use
+Replace `topo-usgs` with `topo-usgs-dark`, `osm` or `aerial` for the other styles. For higher resolution screens, use
 `.../{z}/{x}/{y}@2x.jpg`. `overlay` is see-through and needs PNG, which JPEG cannot do: `.../overlay/{z}/{x}/{y}.png`.
 
 Every style answers both endings, so map sources that already use `.png` keep working. JPEG is the one to use for
@@ -740,6 +908,9 @@ TileServer GL's own default is 80) a tile is a fifth of the size of the same til
 the storage of the devices that keep them and on a weak connection. At 50 soft color areas show faint squares when
 a tile is enlarged past its own zoom level; raise the number for cleaner tiles (60, 70 or 80 give larger tiles),
 then restart the tile server. If a map source file names the tile type, it must match the ending.
+The same quality applies to the `aerial` tiles, where it shows more: a photo has fine detail everywhere. Raise the
+number if the imagery looks soft in a TAK client. TAK clients also keep the tiles they loaded in stores of their
+own: after a new import, a client can show the old imagery until its stored tiles for that map source are cleared.
 The Maps page lists these addresses ready to copy, for the address you opened it at: press **Tile URLs**.
 For higher resolution screens, use `.../{z}/{x}/{y}@2x.png`.
 

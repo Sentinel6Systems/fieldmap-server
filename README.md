@@ -4,8 +4,8 @@ A self-hosted, fully offline topographic map server for the region of your choic
 machine, x86-64 or ARM64, build your maps once, and the server delivers them over its local network with no
 internet.
 
-- **Maps** in the browser, in five styles (a USGS-style topographic map for the day and one for the night, OpenStreetMap, a print
-  style and a transparent overlay), as vector tiles for web and mobile apps and raster tiles for ATAK, WinTAK and iTAK.
+- **Maps** in the browser, in six styles (a USGS-style topographic map for the day and one for the night, OpenStreetMap, a print
+  style, a transparent overlay, and your own aerial imagery), as vector tiles for web and mobile apps and raster tiles for ATAK, WinTAK and iTAK.
 - **One shared map** in the browser: markers, arrows, shapes and routes along roads and trails, shared live with
   the devices on the server, plus **Messages** between them.
 - **Print**: exact-scale sheets (1:12k to 1:100k, Letter to Arch C) and binder-ready atlases, with an
@@ -14,6 +14,8 @@ internet.
 - **Map Builder**: choose regions on a world map, check the disk space and time, and build from the browser.
   OpenStreetMap, Copernicus 30 m elevation worldwide, and USGS 10 m and 1 m elevation and US federal map data
   in the United States.
+- **Aerial imagery**: import orthophotos of your own drone flights (GeoTIFF, for example from WebODM) from the
+  browser. Each import adds its area to one imagery layer, shown with roads, trails and names on top.
 - **The Fieldmap Android app**, installed straight from the server: offline areas, GPS, markers, offline routes,
   track recording, location sharing and messages, also over Meshtastic mesh radios.
 - **Push-to-talk** voice between the app's devices, to everybody or to one person, recorded for a week; disabled
@@ -54,10 +56,10 @@ call it as one step) uses `sudo ./scripts/install-nginx.sh` instead (also in [pi
 
 ## Documentation
 
-- [User guide](docs/user-guide.md): set up the server, build maps, print, terrain tools, the app, location sharing,
+- [User guide](docs/user-guide.md): set up the server, build maps, aerial imagery, print, terrain tools, the app, location sharing,
   remote access, updating, backup and troubleshooting. The server shows the same guide on its **User Guide** tab.
 - [Reference](docs/reference.md): pages and addresses, install options, build scripts and region files, styles,
-  data files, tile addresses, firewall, remote access options.
+  aerial imagery, data files, tile addresses, firewall, remote access options.
 - [How it works](docs/how-it-works.md): design and security notes, the terrain model, test results.
 - [Push-to-talk for app developers](docs/push-to-talk.md): the WebSocket, the floor, the sound format, the recordings.
 - [Raspberry Pi, and installing beside a machine's own nginx](pi/README.md); [systemd units](systemd/README.md).
