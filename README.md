@@ -8,7 +8,7 @@ internet.
   style, a transparent overlay, and your own aerial imagery), as vector tiles for web and mobile apps and raster tiles for ATAK, WinTAK and iTAK.
 - **One shared map** in the browser: markers, arrows, shapes and routes along roads and trails, shared live with
   the devices on the server, plus **Messages** between them.
-- **Print**: exact-scale sheets (1:12k to 1:100k, Letter to Arch C) and binder-ready atlases, with an
+- **Print**: exact-scale sheets (1:3k to 1:100k, Letter to Arch C) in the selected map style, and binder-ready atlases, with an
   MGRS/USNG grid, declination, markers, arrows, shapes and a legend page.
 - **Terrain tools**: viewshed and VHF/UHF radio line of sight from the server's elevation data, on screen and on paper.
 - **Map Builder**: choose regions on a world map, check the disk space and time, and build from the browser.

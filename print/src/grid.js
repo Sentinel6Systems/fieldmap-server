@@ -30,6 +30,49 @@ export function lineLabel(v, step) {
   return String(Math.floor(inSquare / step)).padStart(digits, "0");
 }
 
+/** The grid line spacing (metres) of a printed page at a scale (1:scale). Up to 1:8,000 a page
+ *  can be under 1 km wide, so it has 100 m lines; 1:12,000 has 1 km lines (and 100 m ticks). */
+export function printGridStep(scale) {
+  return scale <= 8000 ? 100 : 1000;
+}
+
+/** The text of a printed line's edge label: the principal digits (lineLabel; whole kilometres for
+ *  lines wider apart than 1 km) and the small hundreds-of-km prefix. A northing carried across
+ *  the equator (below 0, or above 10,000,000) is labelled with its normal value. */
+export function edgeLabel(v, step) {
+  const n = ((v % 10000000) + 10000000) % 10000000;
+  if (step > 1000) return { principal: String(Math.round(n / 1000)), prefix: "" };
+  return { principal: lineLabel(n, step), prefix: String(Math.floor(n / 100000)) };
+}
+
+/** True when a line's label belongs on a sheet edge (L, R, T, B): eastings on the top and bottom,
+ *  northings on the left and right. A line that leaves through another edge gets no label there,
+ *  so that it is not printed on top of that edge's own numbers. */
+export function labelOnSide(isEasting, side) {
+  return isEasting === (side === "T" || side === "B");
+}
+
+/** The UTM northing of a sheet corner at latitude `lat`, in the frame of the sheet center's
+ *  hemisphere ("N" or "S"): a corner on the other side of the equator goes below 0 or above
+ *  10,000,000, so that the sheet's northings stay one unbroken range. */
+export function sheetNorthing(northing, lat, hemi) {
+  return northing + (hemi === "N" && lat < 0 ? -10000000 : hemi === "S" && lat >= 0 ? 10000000 : 0);
+}
+
+/** The same for an atlas index page, which is fitted to the atlas and can be at a far smaller scale. */
+export function indexGridStep(scale) {
+  return scale <= 60000 ? printGridStep(scale) : scale <= 250000 ? 10000 : 100000;
+}
+
+/** The text for a printed grid spacing: "100 m", "1 km". */
+export const stepText = (step) => (step < 1000 ? `${step} m` : `${step / 1000} km`);
+
+/** The text of the Print tab's Grid line for a scale. */
+export function printGridText(scale) {
+  const step = printGridStep(scale);
+  return step === 100 ? "MGRS 100 m, 1 km Bold" : scale <= 12000 ? "MGRS 1 km + 100 m Ticks" : scale >= 100000 ? "MGRS 1 km, 10 km Bold" : "MGRS 1 km";
+}
+
 const line = (coords, props) => ({ type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: props });
 const point = (coords, props) => ({ type: "Feature", geometry: { type: "Point", coordinates: coords }, properties: props });
 

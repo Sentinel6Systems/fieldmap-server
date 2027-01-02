@@ -86,7 +86,8 @@ are in the [reference](reference.md#aerial-imagery).
   blend hides a color difference better, but shows a double picture where two flights are not aligned.
 - **Color.** The server does not match the colors of flights. Different light or seasons show where flights meet.
 - **Files.** Only GeoTIFF, 8-bit, 3 color bands or 4 with transparency, at most 10,000,000,000 pixels.
-- **Paper.** The Aerial style is for the screen. A sheet is printed in a print style, without the orthophotos.
+- **Paper.** A sheet is printed in the Aerial style when it is the selected style. It takes longer than a
+  topographic sheet, because the print tool loads the orthophoto tiles one zoom level deeper for paper.
 - **No contour lines** in the Aerial style.
 
 ### Security notes and tests

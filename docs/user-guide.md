@@ -261,8 +261,8 @@ On the map, open **Layers** and choose **Aerial** in **Map Style**.
   outline and the name of each orthophoto, in every map style; it is off at first, and on screen only. **Go to
   Imagery** moves the map to the orthophotos. The section reads the list again each time you open **Layers**, so a
   new import shows without a reload.
-- A sheet is not printed in the Aerial style: **Print** uses the **Standard** print style (see
-  [Print a map](#print-a-map)).
+- A sheet is printed in the Aerial style when it is the selected **Map Style**, with the orthophotos (see
+  [Print a map](#print-a-map)). With **Orthophotos** off, the sheet has none.
 - **Tile URLs** lists **Aerial** with the other styles, for ATAK and other apps.
 
 > **Note:** Limits. Without ground control points, an orthophoto can be a few meters away from its true position. Roads
@@ -545,9 +545,10 @@ Open the **Print** tab in the map's panel. The blue outline on the map is the sh
 
 ### Print one sheet
 
-1. Choose the **Map Style** (in **Layers**), then **Scale**, **Paper** and **Orientation**. The print styles are
-   **Standard** and **USGS Quadrangle**; with another style on screen, such as **Aerial**, the sheet is printed in
-   **Standard**.
+1. Choose the **Map Style** (in **Layers**), then **Scale**, **Paper** and **Orientation**. The sheet is printed
+   in the selected style, whichever it is: **Standard**, **USGS Quadrangle**, **Aerial**, a dark style or another
+   style on the server. **Map Style** in the **Print** tab shows which one. The scales are 1:3,000, 1:6,000,
+   1:12,000, 1:24,000, 1:25,000, 1:50,000 and 1:100,000.
 2. Drag the blue outline to the area you want, or tap the map outside it to move the sheet there.
 3. Type a **Title** if you want one, and choose **Quality**: **Standard (200 dpi)** or **High (300 dpi)**, which is
    sharper but slower.
@@ -557,6 +558,23 @@ Open the **Print** tab in the map's panel. The blue outline on the map is the sh
 sheet. **Ground Area** shows the size of the ground on the sheet. Each sheet is at exact scale, with an MGRS/USNG
 grid, scale bars and a declination diagram. **Include Legend Page** adds a page with the map symbols and a list of
 your items.
+
+The grid follows the scale, and **Grid** in the **Print** tab shows it:
+
+| Scale | Grid lines | Edge numbers |
+|---|---|---|
+| 1:3,000, 1:6,000 | Every 100 m, the 1 km lines bold | Three digits (432 is 43.2 km) |
+| 1:12,000 | Every 1 km, with 100 m ticks on the edges | Two digits |
+| 1:24,000 to 1:50,000 | Every 1 km | Two digits |
+| 1:100,000 | Every 1 km, the 10 km lines bold | Two digits |
+
+At 1:3,000 and 1:6,000 the scale bars are in meters and feet, and **Ground Area** is in meters when a side is
+shorter than 1 km.
+
+> **Note:** A dark style fills the whole sheet with a dark color and uses much ink or toner. An **Aerial** sheet
+> takes longer to make than a topographic sheet, most of all at **High (300 dpi)** quality, because the browser
+> loads many more orthophoto tiles. On orthophotos and on dark styles, the grid lines have a light edge so that you
+> can read them.
 
 ### Print an atlas
 

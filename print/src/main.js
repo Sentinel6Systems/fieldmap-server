@@ -2,11 +2,11 @@ import * as maplibregl from "maplibre-gl";
 // MapLibre 6 loads its worker from a separate file; tell it where (same folder as app.js).
 maplibregl.setWorkerUrl(new URL("maplibre-gl-worker.js", document.baseURI).href);
 import { renderSheet, atlasCells } from "./render.js";
-import { layout, footprintMeters, SCALES, PAPERS, ATLAS_GRIDS } from "./layout.js";
+import { layout, footprintMeters, groundText, printStyleId, BANDS, SCALES, PAPERS, ATLAS_GRIDS } from "./layout.js";
 import { zoomForScale, viewportBounds, inverse, fmtDistance, fmtBearing, project, unproject } from "./geo.js";
 import { toMGRS } from "./utm.js";
 import { coordText, setCoordFormat, coordFormat, FORMATS } from "./coords.js";
-import { gridFC, metresPerPixel } from "./grid.js";
+import { gridFC, metresPerPixel, printGridText } from "./grid.js";
 import { arrowInfo as arrowInfoFor } from "./features.js";
 import { PALETTE, swatchRow } from "./palette.js";
 import { toGeoJSON, fromGeoJSON, fileName } from "./drawings.js";
@@ -47,12 +47,12 @@ const state = Object.assign(
 if ((state.settingsVersion || 1) < 2) { state.binder = false; state.settingsVersion = 2; }
 state.layers = { ...LAYER_DEFAULTS, ...(state.layers || {}) };
 
-// Print styles, first in the menu. The others the tile server has follow, except the print
+// The styles that are first in the menu. The others the tile server has follow, except the print
 // scale bands (below) and the transparent overlay. ?style=<id> forces any style on the server
-// for this visit. A style that is not a print style prints in the first print style.
+// for this visit. A sheet is printed in the style that is selected, whichever it is.
 const PRINT_STYLES = [["topo-print", "Standard"], ["topo-usgs", "USGS Quadrangle"]];
 const printable = (id) => PRINT_STYLES.some(([p]) => p === id);
-const BAND = /-(12k|24k|50k|100k)$/;
+const BAND = new RegExp(`-(${BANDS.join("|")})$`);
 // Tile server base. Tried in order: ?tiles=<url>, then /maps on this host (installed beside a
 // machine's own nginx, scripts/install-nginx.sh), then this host's root (the docker-compose stack, where nginx fronts
 // TileServer GL), then port 8080 on this host.
@@ -77,17 +77,13 @@ async function availableStyles() {
   } catch { return [PRINT_STYLES[0]]; }
 }
 // Print scale bands with their own style (<style>-12k, -24k, -50k, -100k): line weights
-// fixed for the scale, so a sheet looks the same at any latitude. Used when the server has one.
-const band = (scale) => (scale <= 16000 ? "12k" : scale <= 36000 ? "24k" : scale <= 75000 ? "50k" : "100k");
-/** The style a sheet is printed in: the map's, when it is a print style, else the first print style. */
-const printStyleId = () => (printable(STYLE) || !serverStyles.has(PRINT_STYLES[0][0]) ? STYLE : PRINT_STYLES[0][0]);
+// fixed for the scale, so a sheet looks the same at any latitude. Used when the server has one
+// for the selected style (layout.js printStyleId); else the sheet is the style as on the screen.
 async function printStyle() {
-  const base = printStyleId();
-  const id = `${base}-${band(state.scale)}`;
-  try {
-    if (serverStyles.has(id)) return applyLayers(await fetchStyle(styleUrlFor(id)), state.layers);
-    if (base !== STYLE) return applyLayers(await fetchStyle(styleUrlFor(base)), state.layers);
-  } catch (e) { console.warn("print style:", e); }
+  const id = printStyleId(STYLE, state.scale, serverStyles);
+  if (id !== STYLE) {
+    try { return applyLayers(await fetchStyle(styleUrlFor(id)), state.layers); } catch (e) { console.warn("print style:", e); }
+  }
   return drawnStyle();
 }
 const styles = await availableStyles();
@@ -620,13 +616,13 @@ function updateFootprint() {
   map.getSource("footprint").setData({ type: "FeatureCollection", features: feats });
   const fp = footprintMeters(lay, state.scale);
   const c = currentCenter();
-  const cellTxt = `${(fp.w / 1000).toFixed(1)} × ${(fp.h / 1000).toFixed(1)} km`;
+  const cellTxt = groundText(fp.w, fp.h);
   $("info-footprint").textContent = atlas.n > 1
     ? `${atlas.n * atlas.n} pages of ${cellTxt}`
     : cellTxt;
   $("info-centre").textContent = coordText(c.lat, c.lng, true);
-  $("info-style").textContent = (styles.find(([id]) => id === printStyleId()) || [, printStyleId()])[1];
-  $("info-grid").textContent = state.scale <= 12000 ? "MGRS 1 km + 100 m ticks" : state.scale >= 100000 ? "MGRS 1 km, 10 km bold" : "MGRS 1 km";
+  $("info-style").textContent = (styles.find(([id]) => id === STYLE) || [, STYLE])[1];
+  $("info-grid").textContent = printGridText(state.scale);
   const pages = atlas.n > 1 ? atlas.n * atlas.n + 1 : 1;
   const phone = window.innerWidth <= 640 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   const warn = $("atlas-warning");

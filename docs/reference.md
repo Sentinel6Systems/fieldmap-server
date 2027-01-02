@@ -229,13 +229,14 @@ from the command line runs, and refuses each of its own while another of them ru
 | `osm` | OpenStreetMap look | `basemap.mbtiles` |
 | `overlay` | Transparent roads and labels, for use over imagery in another app | `basemap.mbtiles` |
 | `topo-print` | Topographic, tuned for paper: small labels, road names from z11/z13, dark outlined buildings, town names, lighter hillshade | all three |
-| `topo-usgs` | The screen style, and the second paper style: in the manner of a USGS quadrangle, white paper, green woodland, brown contours with monospace elevations, red and black cased roads, railway ties, dashed seasonal water with flow arrows, banded park and military boundaries | all three; optional `extras`, `usdata` |
+| `topo-usgs` | The screen style, also made for paper: in the manner of a USGS quadrangle, white paper, green woodland, brown contours with monospace elevations, red and black cased roads, railway ties, dashed seasonal water with flow arrows, banded park and military boundaries | all three; optional `extras`, `usdata` |
 | `topo-usgs-dark` | `topo-usgs` for use at night: dark paper, light lines and text, the same symbols and hues | as `topo-usgs` |
 | `aerial` | Your own aerial imagery (see [Aerial imagery](#aerial-imagery)) as the ground of the map. Bottom to top: the ground of `topo-usgs` (paper, hillshade, land use, woodland, water; no contours, roads or symbols), which shows where there is no imagery; the imagery; the roads, trails and railways of `overlay` with their names and shields; the place names and water names of `topo-usgs` | `basemap.mbtiles`, `hillshade.mbtiles`, `imagery.mbtiles` |
 
 `topo-print` and `topo-usgs` read the same tile sets, so the print tool can switch between them (the **Map Style**
-menu; the choice is remembered). `aerial` is a screen style and is not printed: with it on screen, a sheet is
-printed in `topo-print`. `topo-usgs`, `topo-usgs-dark` and `aerial` are generated, not hand-edited:
+menu; the choice is remembered). They are first in the menu (**Standard**, **USGS Quadrangle**); the other styles
+of the tile server follow. A sheet is always printed in the selected style, `aerial` and `topo-usgs-dark`
+included. `topo-usgs`, `topo-usgs-dark` and `aerial` are generated, not hand-edited:
 
 ```
 python3 tools/make-usgs-sprite.py   # sprites/usgs* and usgs-dark*: the topo sprite plus patterns and symbols (needs Pillow)
@@ -256,11 +257,27 @@ spot heights chosen by prominence (needs a hilltop set derived from the elevatio
 
 ## Print tool
 
-- Pick scale, paper, orientation and quality (200 or 300 dpi); drag the blue outline to place the sheet.
+- Pick scale (1:3,000, 1:6,000, 1:12,000, 1:24,000, 1:25,000, 1:50,000 or 1:100,000), paper, orientation and
+  quality (200 or 300 dpi); drag the blue outline to place the sheet.
+- A sheet is printed in the style selected under **Map Style**, whichever it is (the **Map Style** line of the
+  Print tab names it): no style is replaced by another on paper. When the tile server has a print scale band of the
+  selected style (`<style>-12k`, see [Settings](#settings)), the sheet uses it; else it is the style as on the
+  screen. A dark style prints its dark ground and uses much ink. On orthophotos or a dark background the grid lines
+  get a light casing. For paper at 200 or 300 dpi the orthophoto sources of the style are read with half the tile
+  size (one zoom level deeper, four times the tiles), so that the picture is sharp; an `aerial` sheet therefore
+  takes longer, most at 300 dpi. The info block prints the contour interval only when the style still draws
+  contours, and the terrain source only when it draws contours or hillshade.
 - Every sheet is at exact scale: the map zoom is computed from scale, dpi and the center latitude. One CSS pixel is
-  1/100 inch on paper, so print zooms are 1:12k ≈ z14.2, 1:24k/25k ≈ z13.2, 1:50k ≈ z12.2, 1:100k ≈ z11.2.
-- MGRS/USNG grid of the sheet's UTM zone, 1 km lines with blue principal digits in the margin, 100 m ticks at 1:12k,
-  10 km lines bold at 1:100k, extended across a zone boundary when a sheet straddles one.
+  1/100 inch on paper, so print zooms are 1:3k ≈ z16.2, 1:6k ≈ z15.2, 1:12k ≈ z14.2, 1:24k/25k ≈ z13.2,
+  1:50k ≈ z12.2, 1:100k ≈ z11.2.
+- MGRS/USNG grid of the sheet's UTM zone with principal digits in the margin, extended across a zone boundary when
+  a sheet straddles one. At 1:3k and 1:6k (up to 1:8,000): 100 m lines with the 1 km lines bold and three principal
+  digits (432 is 43.2 km), because a sheet can be less than 1 km wide. At 1:12k: 1 km lines and 100 m ticks on the
+  edges. From 1:24k: 1 km lines, the 10 km lines bold at 1:100k. Eastings are labeled on the top and bottom edges,
+  northings on the left and right. The info block of a sheet and the atlas cover name the spacing (`100 m` or
+  `1 km`).
+- Scale bars: meters and feet at scales larger than 1:12,000, else kilometers and miles. Ground sizes are given in
+  meters when a side is shorter than 1 km.
 - Declination from the World Magnetic Model for the print date (no network needed): TN, GN and MN drawn at true
   angles, the G-M angle, and which way magnetic north moves each year. See [Magnetic model updates](how-it-works.md#magnetic-model-updates).
 - Markers (12-color palette, draggable) and arrows (tap start, tap end, drag the ends) labeled with name, range and
@@ -287,13 +304,16 @@ spot heights chosen by prominence (needs a hilltop set derived from the elevatio
   side lengths. See `print/src/drawings.js`.
 - Atlas mode: 2×2, 3×3, 4×4, 6×6 or 8×8 pages with 1 cm overlap, rows A… from the north and columns 1… from the west.
   A cover page built from the map data (places, peaks, lakes, rivers inside the atlas, a locator map), an index page
-  with the page grid, neighbor tabs on every page, optional binder margin. Rendering is sequential with progress and
+  with the page grid, neighbor tabs on every page, optional binder margin. The index page and the locator are
+  fitted to the atlas; the scale number printed on them is rounded (to 100 below 1:10,000, to 500 below 1:25,000,
+  else to 1,000). Rendering is sequential with progress and
   a Cancel button; a laptop is recommended for atlases.
 - Layers panel: switch groups of layers off (woodland, roads, trails, place names, ...), print in color or black and
   white, hillshade off/soft/sharp, contours off/index lines only/all, MGRS grid lines on or off (the edge numbers
   stay). The switches apply on screen and to every printed page, including atlas, index and cover pages, and are
-  remembered with the other settings. Both print styles carry the groups: `topo-usgs` from its generator, `topo-print`
-  from `tools/tag-print-groups.py` (run it again after editing that style by hand). `aerial` carries them too, from
+  remembered with the other settings. The styles carry the groups: `topo-usgs` and `topo-usgs-dark` from their generator, `topo-print`
+  from `tools/tag-print-groups.py` (run it again after editing that style by hand). A style with no groups is
+  drawn and printed whole; the switches then change nothing in it. `aerial` carries them too, from
   its generator, with one group of its own: **Map Features** has the heading **Imagery** with the switch
   **Orthophotos**. The switches are shared by the styles: roads switched off in one style are off in `aerial` too.
   The section **Aerial Imagery** (**Imagery Outlines**, **Go to Imagery**) is not part of a style: it draws the
@@ -313,9 +333,10 @@ spot heights chosen by prominence (needs a hilltop set derived from the elevatio
   and OpenStreetMap plus every other data set the style reads (from each tile set's attribution; empty files add
   nothing).
 - Print scale bands: the generator also writes `topo-usgs-12k`, `-24k`, `-50k` and `-100k`, with every line width
-  and text size fixed at its value for that scale (at 40°N). The print tool uses the band nearest the sheet's
-  scale when the server has it, so a 1:24,000 sheet has the same line weights at any latitude; the screen map keeps
-  the zoom-based `topo-usgs`. The band styles are listed with `serve_rendered: false` (no raster rendering).
+  and text size fixed at its value for that scale (at 40°N). The print tool uses the band of the sheet's scale (`12k` up to 1:16,000, so also for 1:3,000 and 1:6,000; `24k`
+  up to 1:36,000; `50k` up to 1:75,000; else `100k`) when the server has it for the selected style, so a 1:24,000
+  sheet has the same line weights at any latitude; the screen map keeps the zoom-based `topo-usgs`. A style with
+  no band is printed as on the screen. The band styles are listed with `serve_rendered: false` (no raster rendering).
 - Development: `cd print && npm install && npm run build`; `npm run serve` serves `dist/` on :8731
   (`http://localhost:8731/?tiles=http://localhost:8080`).
 

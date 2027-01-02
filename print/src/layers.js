@@ -1,5 +1,5 @@
-// Layer switches for the print styles. Every layer of topo-print, topo-usgs and aerial carries
-// metadata["fieldmap:group"]; the panel switches whole groups on and off, and three
+// Layer switches for the map styles. Every layer of topo-print, topo-usgs, topo-usgs-dark and aerial
+// carries metadata["fieldmap:group"] (a style without it is drawn whole); the panel switches whole groups on and off, and three
 // controls change how the map is drawn: ink, hillshade and contours. applyLayers() turns
 // a style JSON plus these settings into the style that is drawn on screen and on paper.
 
@@ -48,6 +48,40 @@ export function applyLayers(style, s) {
     layers.push(l);
   }
   return { ...style, layers };
+}
+
+/** True when the style still draws contour lines (the sheet then prints the contour interval). */
+export function hasContours(style) {
+  return (style.layers || []).some((l) => (l.metadata && l.metadata[GROUP] === "contours") || /^contours?(_|$)/.test(l["source-layer"] || ""));
+}
+
+/** True when the style still draws hillshade (the sheet then names the terrain data). */
+export function hasHillshade(style) {
+  return (style.layers || []).some((l) => l.metadata && l.metadata[GROUP] === "hillshade");
+}
+
+/** True when a sheet in this style has a dark or photo ground: orthophotos, or a dark background
+ *  color. The printed grid then gets a light casing so that it can be read. */
+export function darkGround(style) {
+  return (style.layers || []).some((l) => {
+    if (l.type === "raster" && l.metadata && l.metadata[GROUP] === "imagery") return true;
+    const bg = l.type === "background" && l.paint && l.paint["background-color"];
+    const c = typeof bg === "string" && parseColour(bg);
+    return !!c && c.a > 0 && 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b) < 0.18;
+  });
+}
+
+/** A copy of `style` for paper at a device pixel ratio (dpi / 100). MapLibre chooses raster tiles
+ *  by the CSS pixel, so a 300 dpi sheet would get its orthophotos at about 100 pixels per inch.
+ *  The tile size of the orthophoto sources is halved (one zoom level deeper, 4 times the tiles)
+ *  when the ratio is 2 or more. Hillshade sources stay as they are. */
+export function printDetail(style, pixelRatio) {
+  if (pixelRatio < 2) return style;
+  const ids = new Set((style.layers || []).filter((l) => l.type === "raster" && l.metadata && l.metadata[GROUP] === "imagery").map((l) => l.source));
+  if (!ids.size) return style;
+  const sources = { ...style.sources };
+  for (const id of ids) if (sources[id]) sources[id] = { ...sources[id], tileSize: (sources[id].tileSize || 512) / 2 };
+  return { ...style, sources };
 }
 
 function softHillshade(l) {

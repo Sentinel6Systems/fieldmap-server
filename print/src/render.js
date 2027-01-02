@@ -1,7 +1,9 @@
 import * as maplibregl from "maplibre-gl";
 import { jsPDF } from "jspdf";
 import { zoomForScale, project, unproject, viewportBounds, fmtDistance, fmtBearing, EARTH_CIRC, destination } from "./geo.js";
-import { layout, ATLAS_OVERLAP_IN } from "./layout.js";
+import { layout, ATLAS_OVERLAP_IN, groundText, roundScale, scaleBars } from "./layout.js";
+import { edgeLabel, labelOnSide, sheetNorthing, printGridStep, indexGridStep, stepText } from "./grid.js";
+import { hasContours, hasHillshade, darkGround, printDetail } from "./layers.js";
 import { toUTM, fromUTM, zoneFor, bandFor, squareId, toMGRS } from "./utm.js";
 import { declinationInfo, fmtAngle } from "./declination.js";
 import { arrowInfo } from "./features.js";
@@ -53,7 +55,7 @@ export function cellFor(cells, lng, lat) {
 
 /* =====================================================================
  * Entry point. opts:
- *  styleUrl, center {lng,lat}, scale, paper, orientation, dpi, title,
+ *  styleUrl (a style URL or object: the sheet is drawn in it, whichever style it is), center {lng,lat}, scale, paper, orientation, dpi, title,
  *  markers, arrows, shapes, units ("imperial" | "metric"), shapeMeasure (bool, default true: radius or sides
  *  and area next to each shape's name on the map), listPage, config, atlas (1|2|3|4|6|8), binder (bool),
  *  gridLines (bool, default true: false keeps only the edge numbers and ticks),
@@ -64,7 +66,10 @@ export function cellFor(cells, lng, lat) {
  * ===================================================================*/
 export async function renderSheet(opts) {
   const status = opts.onStatus || (() => {});
-  opts = { ...opts, credits: await dataCredits(await loadStyle(opts.styleUrl)) };
+  // The style as it goes to paper: orthophotos at the sheet's detail. What the style has decides the
+  // contour line of the info block and the casing of the grid.
+  const style = printDetail(await loadStyle(opts.styleUrl), opts.dpi / 100);
+  opts = { ...opts, styleUrl: style, credits: await dataCredits(style), contours: hasContours(style), terrainData: hasContours(style) || hasHillshade(style), darkGround: darkGround(style) };
   const n = opts.atlas || 1;
   const binder = !!opts.binder && n > 1;
   const lay = layout(opts.paper, opts.orientation, opts.scale, { binder, terrain: !!opts.terrain });
@@ -151,7 +156,7 @@ async function renderMapPage(pdf, lay, opts, atlas, cell, status, pageNo, total)
   ctx.drawImage(mapCanvas, mapRect.x, mapRect.y, mapRect.w, mapRect.h);
 
   // Buildings: tiles below z14 only carry large buildings, so between z13 and z14
-  // (1:24k, 1:25k) draw the building layers again from the z14 tiles (in order, so
+  // (1:24k, 1:25k at most latitudes) draw the building layers again from the z14 tiles (in order, so
   // a style's grey large buildings stay on top of its black ones).
   if (zoom >= 13 && zoom < 14) {
     status("Adding buildings from the detailed map…");
@@ -206,7 +211,8 @@ async function renderIndexPage(lay, opts, atlas, status, total) {
   const fit = Math.min(cssW / totalW, cssH / totalH) * 0.92;
   const zoom = atlas.zoom + Math.log2(fit);
   const center = opts.center;
-  const indexScale = Math.round(opts.scale / fit / 1000) * 1000;
+  const exactScale = opts.scale / fit;           // the page is drawn at this scale; the printed number is rounded
+  const indexScale = roundScale(exactScale);
 
   const gather = featureGatherer(await loadStyle(opts.styleUrl), atlas.bounds);
   const mapCanvas = await renderMapCanvas(opts.styleUrl, center, zoom, cssW, cssH, pixelRatio, status, gather.collect);
@@ -220,7 +226,7 @@ async function renderIndexPage(lay, opts, atlas, status, total) {
   ctx.drawImage(mapCanvas, mapRect.x, mapRect.y, mapRect.w, mapRect.h);
   const toPage = pageProjector(center, zoom, cssW, cssH, pixelRatio, mapRect);
   const bounds = viewportBounds(center.lng, center.lat, zoom, cssW, cssH);
-  const gridInfo = drawGrid(ctx, bounds, toPage, mapRect, { ...opts, scale: indexScale, center }, dpi, { kmStep: pickGridStep(indexScale) });
+  const gridInfo = drawGrid(ctx, bounds, toPage, mapRect, { ...opts, scale: indexScale, center }, dpi, { step: indexGridStep(exactScale) });
 
   // Page outlines and names
   ctx.save();
@@ -244,10 +250,9 @@ async function renderIndexPage(lay, opts, atlas, status, total) {
   ctx.strokeStyle = INK; ctx.lineWidth = dpi / 100;
   ctx.strokeRect(mapRect.x, mapRect.y, mapRect.w, mapRect.h);
 
-  const cellKm = { w: (lay.map.w * 0.0254 * opts.scale) / 1000, h: (lay.map.h * 0.0254 * opts.scale) / 1000 };
-  drawBlock(ctx, lay, dpi, { ...opts, scale: indexScale, title: `${opts.title || "Atlas"} — Index` }, gridInfo, {
+  drawBlock(ctx, lay, dpi, { ...opts, scale: indexScale, barScale: exactScale, title: `${opts.title || "Atlas"} — Index` }, gridInfo, {
     scaleNote: "approx.",
-    pageNote: `Page 2 of ${total} · ${atlas.n} × ${atlas.n} pages at 1:${opts.scale.toLocaleString("en-US")}, each ${cellKm.w.toFixed(1)} × ${cellKm.h.toFixed(1)} km, 1 cm overlap`,
+    pageNote: `Page 2 of ${total} · ${atlas.n} × ${atlas.n} pages at 1:${opts.scale.toLocaleString("en-US")}, each ${groundText(lay.map.w * 0.0254 * opts.scale, lay.map.h * 0.0254 * opts.scale)}, 1 cm overlap`,
   });
   const img = canvas.toDataURL("image/jpeg", 0.9);
   canvas.width = canvas.height = 0;
@@ -320,7 +325,9 @@ async function renderCoverPage(pdf, lay, opts, atlas, g, feats, total, status) {
   const [[w, sth], [e, nth]] = atlas.bounds;
   const widthKm = ((atlas.cellW - ATLAS_OVERLAP_IN * 100) * (atlas.n - 1) + atlas.cellW) / 100 * 0.0254 * opts.scale / 1000;
   const heightKm = ((atlas.cellH - ATLAS_OVERLAP_IN * 100) * (atlas.n - 1) + atlas.cellH) / 100 * 0.0254 * opts.scale / 1000;
-  const cellKm = { w: (lay.map.w * 0.0254 * opts.scale) / 1000, h: (lay.map.h * 0.0254 * opts.scale) / 1000 };
+  const areaKm2 = widthKm * heightKm;
+  const area = (v) => (v < 10 ? v.toFixed(1) : Math.round(v).toLocaleString("en-US"));
+  const gridStep = stepText(printGridStep(opts.scale));
   const decl = declinationInfo(opts.center.lat, opts.center.lng, g.zone);
   const squares = new Set();
   for (const [lng, lat] of [[w, sth], [e, sth], [e, nth], [w, nth], [opts.center.lng, opts.center.lat]]) {
@@ -332,13 +339,13 @@ async function renderCoverPage(pdf, lay, opts, atlas, g, feats, total, status) {
   const facts = [
     ["Scale", `1:${opts.scale.toLocaleString("en-US")} (nominal across the atlas)`],
     ["Pages", `${atlas.cells.length} map pages A1–${last}, plus cover, index${total - atlas.cells.length > 2 ? " and legend" : ""} · ${total} pages`],
-    ["Sheet", `${lay.page.w} × ${lay.page.h} in, each map ${cellKm.w.toFixed(1)} × ${cellKm.h.toFixed(1)} km, 1 cm overlap`],
-    ["Coverage", `${widthKm.toFixed(1)} × ${heightKm.toFixed(1)} km · about ${Math.round(widthKm * heightKm).toLocaleString("en-US")} km² (${Math.round(widthKm * heightKm * 0.3861).toLocaleString("en-US")} sq mi)`],
+    ["Sheet", `${lay.page.w} × ${lay.page.h} in, each map ${groundText(lay.map.w * 0.0254 * opts.scale, lay.map.h * 0.0254 * opts.scale)}, 1 cm overlap`],
+    ["Coverage", `${groundText(widthKm * 1000, heightKm * 1000)} · about ${area(areaKm2)} km² (${area(areaKm2 * 0.3861)} sq mi)`],
     ["Bounds", `${dms(nth, "N", "S")} to ${dms(sth, "N", "S")} · ${dms(w, "E", "W")} to ${dms(e, "E", "W")}`],
     ["Center", `${g.centerMGRS} · ${opts.center.lat.toFixed(5)}, ${opts.center.lng.toFixed(5)}`],
-    ["Grid", `MGRS / USNG, UTM zone ${g.zone}${g.band}, 100 km square${squares.size > 1 ? "s" : ""} ${[...squares].join(", ")} · 1 km lines · WGS 84`],
+    ["Grid", `MGRS / USNG, UTM zone ${g.zone}${g.band}, 100 km square${squares.size > 1 ? "s" : ""} ${[...squares].join(", ")} · ${gridStep} lines · WGS 84`],
     ["Declination", `${fmtAngle(decl.declination)} at center (${decl.asOf.getUTCFullYear()}), moving ${Math.abs(decl.annualChange).toFixed(2)}°/yr ${decl.annualChange < 0 ? "west" : "east"} · G-M angle ${fmtAngle(decl.gmAngle)} · ${decl.model}`],
-    ["Contours", `${cfg.contourMinor || 40} ${cfg.contourUnit || "ft"}, index ${cfg.contourMajor || 200} ${cfg.contourUnit || "ft"} · terrain ${cfg.terrainSource || "Copernicus GLO-30"}`],
+    ...(opts.contours || opts.terrainData ? [[opts.contours ? "Contours" : "Terrain", [opts.contours && `${cfg.contourMinor || 40} ${cfg.contourUnit || "ft"}, index ${cfg.contourMajor || 200} ${cfg.contourUnit || "ft"}`, opts.terrainData && `${opts.contours ? "terrain " : ""}${cfg.terrainSource || "Copernicus GLO-30"}`].filter(Boolean).join(" · ")]] : []),
     ["Map data", `${opts.credits}${cfg.dataDate ? ` · ${cfg.dataDate}` : ""} · printed ${new Date().toISOString().slice(0, 10)} from the Fieldmap server, offline`],
   ];
   if (opts.terrain) facts.push(["Terrain", `${opts.terrain.inputs} · ${opts.terrain.data}`]);
@@ -377,7 +384,7 @@ async function renderCoverPage(pdf, lay, opts, atlas, g, feats, total, status) {
     ctx.strokeStyle = "#c0392b"; ctx.lineWidth = dpi / 60; ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
     ctx.strokeStyle = INK; ctx.lineWidth = dpi / 120; ctx.strokeRect(locX, locY, px(locIn), px(locIn));
     ctx.fillStyle = "#555"; ctx.font = `${px(0.08)}px ${FAM}`;
-    const locScale = Math.round((opts.scale * Math.pow(2, atlas.zoom - locZoom)) / 1000) * 1000;
+    const locScale = roundScale(opts.scale * Math.pow(2, atlas.zoom - locZoom));
     ctx.fillText(`Atlas area outlined in red · about 1:${locScale.toLocaleString("en-US")}`, locX, locY + px(locIn) + px(0.14));
   }
 
@@ -415,7 +422,7 @@ async function renderCoverPage(pdf, lay, opts, atlas, g, feats, total, status) {
     ctx.fillStyle = "#bbb"; ctx.fillRect(px(M), howY, px(colW), px(0.012));
     ctx.font = `bold ${px(0.085)}px ${FAM}`; ctx.fillStyle = "#555"; ctx.fillText("USING THIS ATLAS", px(M), howY + px(0.28));
     ctx.font = `${px(0.095)}px ${FAM}`; ctx.fillStyle = INK;
-    wrapText(ctx, `The index page shows every map page in position. Pages are named by row (A at the north) and column (1 at the west); red tabs on each page name its neighbors. Blue numbers on the map edges are the MGRS 1 km grid: read right, then up. Compass bearings must be corrected by the G-M angle printed on every page. Scale is ${(2.54 / (opts.scale / 100000)).toFixed(1)} cm per km (${(63360 / opts.scale).toFixed(2)} in per mile).`, px(M), howY + px(0.46), px(colW), px(0.14));
+    wrapText(ctx, `The index page shows every map page in position. Pages are named by row (A at the north) and column (1 at the west); red tabs on each page name its neighbors. The numbers on the map edges are the MGRS ${gridStep} grid: read right, then up. Compass bearings must be corrected by the G-M angle printed on every page. Scale is ${(100000 / opts.scale).toFixed(1)} cm per km (${(63360 / opts.scale).toFixed(2)} in per mile).`, px(M), howY + px(0.46), px(colW), px(0.14));
   }
   ctx.fillStyle = "#1b1f24"; ctx.fillRect(px(M), px(lay.page.h) - px(0.35), px(colW), px(0.03));
 
@@ -433,12 +440,6 @@ function wrapText(ctx, text, x, y, maxW, lineH) {
   }
   if (line) { ctx.fillText(line, x, y); y += lineH; }
   return y;
-}
-
-function pickGridStep(scale) {
-  if (scale <= 60000) return 1000;
-  if (scale <= 250000) return 10000;
-  return 100000;
 }
 
 /* =====================================================================
@@ -491,9 +492,12 @@ function renderMap(style, center, zoom, cssW, cssH, pixelRatio) {
         fadeDuration: 0, pixelRatio, maxZoom: 24,
       });
     } catch (e) { container.remove(); return reject(e); }
-    const timer = setTimeout(() => { map.remove(); container.remove(); reject(new Error("The map did not finish in 2 minutes.")); }, 120000);
+    // A tile the server does not have (orthophotos outside their cover) ends its loading with no
+    // event and so no frame, and "idle" comes only in a frame: ask for frames until it comes.
+    const poke = setInterval(() => map.triggerRepaint(), 250);
+    const timer = setTimeout(() => { clearInterval(poke); map.remove(); container.remove(); reject(new Error("The map did not finish in 2 minutes.")); }, 120000);
     map.on("error", (e) => console.warn("maplibre:", e && e.error && e.error.message));
-    map.once("idle", () => { clearTimeout(timer); setTimeout(() => resolve({ map, container }), 150); });
+    map.once("idle", () => { clearInterval(poke); clearTimeout(timer); setTimeout(() => resolve({ map, container }), 150); });
   });
 }
 
@@ -555,12 +559,16 @@ function drawGrid(ctx, bounds, toPage, r, opts, dpi, gopts = {}) {
   const us = corners.map(([lng, lat]) => toUTM(lat, lng, zone));
   const hemi = c.lat >= 0 ? "N" : "S";
   const minE = Math.min(...us.map((u) => u.easting)), maxE = Math.max(...us.map((u) => u.easting));
-  const minN = Math.min(...us.map((u) => u.northing)), maxN = Math.max(...us.map((u) => u.northing));
+  // A sheet across the equator: all northings in the center's hemisphere, one unbroken range.
+  const ns = us.map((u, i) => sheetNorthing(u.northing, corners[i][1], hemi));
+  const minN = Math.min(...ns), maxN = Math.max(...ns);
 
-  const step = gopts.kmStep || 1000;
+  // Line spacing in metres (grid.js): 100 m lines with the 1 km lines heavier up to 1:8,000, else 1 km
+  // lines, with 100 m ticks on the edges at 1:12,000 and the 10 km lines heavier from 1:100,000.
+  const step = gopts.step || printGridStep(opts.scale);
   const tickStep = step === 1000 && opts.scale <= 12000 ? 100 : 0;
-  const heavyEvery = step === 1000 && opts.scale >= 100000 ? 10000 : 0;
-  const thin = dpi / 150, heavy = dpi / 60;
+  const heavyEvery = step === 100 ? 1000 : step === 1000 && opts.scale >= 100000 ? 10000 : 0;
+  const thin = dpi / 150, heavy = step === 100 ? dpi / 90 : dpi / 60;
   const fontPx = Math.round(dpi * 0.115), smallPx = Math.round(dpi * 0.07);
   const segs = 24;
   const labels = [];
@@ -594,8 +602,13 @@ function drawGrid(ctx, bounds, toPage, r, opts, dpi, gopts = {}) {
   ctx.strokeStyle = GRID;
   const line = (isEasting, v) => {
     const pts = sample(isEasting, v);
-    ctx.lineWidth = heavyEvery && v % heavyEvery === 0 ? heavy : thin;
-    if (opts.gridLines !== false) { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke(); }
+    const width = heavyEvery && v % heavyEvery === 0 ? heavy : thin;
+    if (opts.gridLines !== false) {
+      ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      // On orthophotos or a dark style: a light casing under the line, so that it can be read.
+      if (opts.darkGround) { ctx.strokeStyle = "rgba(255,255,255,0.7)"; ctx.lineWidth = width + dpi / 75; ctx.stroke(); ctx.strokeStyle = GRID; }
+      ctx.lineWidth = width; ctx.stroke();
+    }
     for (const h of edgeHits(pts)) labels.push({ ...h, v, isEasting });
   };
   for (let e = Math.ceil(minE / step) * step; e <= maxE; e += step) line(true, e);
@@ -618,7 +631,9 @@ function drawGrid(ctx, bounds, toPage, r, opts, dpi, gopts = {}) {
     ctx.restore();
   }
 
-  // Edge labels: principal digits in bold with the hundreds-of-km prefix small.
+  // Edge labels: principal digits in bold (two for 1 km lines, three for 100 m lines: 432 is
+  // 43.2 km) with the hundreds-of-km prefix small.
+  // Eastings are labelled on the top and bottom edges only, northings on the left and right.
   // Labels that would sit under a neighbour tab are skipped (they repeat every km).
   const avoid = gopts.avoid || [];
   const blocked = (x, y) => avoid.some((a) => x >= a.x - dpi * 0.12 && x <= a.x + a.w + dpi * 0.12 && y >= a.y - dpi * 0.12 && y <= a.y + a.h + dpi * 0.12);
@@ -626,15 +641,13 @@ function drawGrid(ctx, bounds, toPage, r, opts, dpi, gopts = {}) {
   ctx.fillStyle = GRID; ctx.textBaseline = "middle";
   const pad = dpi * 0.04;
   const seen = new Set();
-  const unit = step >= 100000 ? 100000 : step >= 10000 ? 10000 : 1000;
   for (const l of labels) {
+    if (!labelOnSide(l.isEasting, l.side)) continue;
     const key = `${l.side}${Math.round(l.isEasting ? l.x : l.y)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     if (blocked(l.x, l.y)) continue;
-    const km = Math.round(l.v / unit);
-    const principal = unit === 1000 ? String(km % 100).padStart(2, "0") : String(Math.round(l.v / 1000));
-    const prefix = unit === 1000 ? String(Math.floor(km / 100)) : "";
+    const { principal, prefix } = edgeLabel(l.v, step);
     ctx.font = `bold ${fontPx}px ${FAM}`; const pw = ctx.measureText(principal).width;
     ctx.font = `${smallPx}px ${FAM}`; const sw = prefix ? ctx.measureText(prefix).width : 0;
     const total = pw + sw + (prefix ? dpi * 0.01 : 0);
@@ -656,7 +669,7 @@ function drawGrid(ctx, bounds, toPage, r, opts, dpi, gopts = {}) {
   ctx.restore();
 
   const cu = toUTM(c.lat, c.lng, zone);
-  return { zone, band, hemi, straddles, square: squareId(zone, cu.easting, cu.northing), gzd: `${zone}${band}`, centerMGRS: toMGRS(c.lat, c.lng, 4), stepKm: step / 1000 };
+  return { zone, band, hemi, straddles, square: squareId(zone, cu.easting, cu.northing), gzd: `${zone}${band}`, centerMGRS: toMGRS(c.lat, c.lng, 4), step };
 }
 
 function strokeSeg(ctx, x0, y0, x1, y1) { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
@@ -1244,20 +1257,20 @@ function drawBlock(ctx, lay, dpi, opts, g, extra = {}) {
   gx += px(0.17);
   ctx.font = `${px(0.075)}px ${FAM}`; ctx.fillStyle = "#555"; ctx.fillText("GRID", gx, y);
   ctx.fillStyle = INK;
-  const gridTxt = `MGRS ${g.gzd} ${g.square} · ${g.stepKm || 1} km · WGS 84`;
+  const gridTxt = `MGRS ${g.gzd} ${g.square} · ${stepText(g.step)} · WGS 84`;
   fitText(ctx, gridTxt, bx + titleW - (gx + px(0.33)), `bold ${px(0.11)}px ${FAM}`); ctx.fillText(gridTxt, gx + px(0.33), y);
 
   y += px(0.14);
   ctx.fillStyle = "#333";
   const lines = [
     `Center ${g.centerMGRS}  ·  ${opts.center.lat.toFixed(5)}, ${opts.center.lng.toFixed(5)}${extra.pageNote ? "  ·  " + extra.pageNote : ""}`,
-    `Contours ${cfg.contourMinor || 40} ${unit}, index ${cfg.contourMajor || 200} ${unit}  ·  Terrain ${cfg.terrainSource || "Copernicus GLO-30"}`,
+    ...(opts.contours || opts.terrainData ? [[opts.contours && `Contours ${cfg.contourMinor || 40} ${unit}, index ${cfg.contourMajor || 200} ${unit}`, opts.terrainData && `Terrain ${cfg.terrainSource || "Copernicus GLO-30"}`].filter(Boolean).join("  ·  ")] : []),
     `${opts.credits}${cfg.dataDate ? ` · ${cfg.dataDate}` : ""}  ·  Printed ${new Date().toISOString().slice(0, 10)}`,
   ];
   if (g.straddles) lines.push(`UTM zone ${g.zone} grid extended across the zone boundary.`);
   for (const l of lines) { fitText(ctx, l, titleW, `${px(0.075)}px ${FAM}`, 0.7); ctx.fillText(l, bx, y); y += px(0.105); }
 
-  drawScaleBars(ctx, barsX, by + px(0.16), barsW, opts.scale, dpi);
+  drawScaleBars(ctx, barsX, by + px(0.16), barsW, opts.barScale || opts.scale, dpi);
   const decl = declinationInfo(opts.center.lat, opts.center.lng, g.zone);
   drawDeclination(ctx, declX, by + px(0.02), dpi, decl, lay.infoH);
   ctx.restore();
@@ -1390,21 +1403,13 @@ function renderProfilePage(pdf, lay, opts, pageNo, total) {
   canvas.width = canvas.height = 0;
 }
 
-function niceBar(scale, maxInches, unitMeters) {
-  const maxUnits = (maxInches * 0.0254 * scale) / unitMeters;
-  const pow = Math.pow(10, Math.floor(Math.log10(maxUnits)));
-  for (const m of [5, 2, 1]) if (m * pow <= maxUnits) return m * pow;
-  return pow;
-}
-
 function drawScaleBars(ctx, x, y, w, scale, dpi) {
   const px = (i) => i * dpi;
-  const units = [{ name: "km", m: 1000 }, { name: "mile", m: 1609.344 }];
   const h = px(0.07);
   ctx.font = `${px(0.075)}px ${FAM}`; ctx.textBaseline = "alphabetic"; ctx.textAlign = "left";
   let yy = y;
-  for (const u of units) {
-    const len = niceBar(scale, w / dpi, u.m);
+  for (const u of scaleBars(scale, w / dpi)) {
+    const len = u.len;
     const lenPx = ((len * u.m) / scale) * 39.3701 * dpi;
     for (let i = 0; i < 4; i++) { ctx.fillStyle = i % 2 ? "#fff" : INK; ctx.fillRect(x + (lenPx * i) / 4, yy, lenPx / 4, h); }
     ctx.strokeStyle = INK; ctx.lineWidth = dpi / 150; ctx.strokeRect(x, yy, lenPx, h);
